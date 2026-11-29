@@ -105,4 +105,30 @@ class CloudflareWorkerRelayContractTest {
         org.junit.jupiter.api.Assertions.assertEquals(4L, stats.totalSocks5V2Sessions.get())
         org.junit.jupiter.api.Assertions.assertEquals(1L, stats.totalSocks5V1Downgrades.get())
     }
+
+    @Test
+    fun `worker supports optional constant-time AUTH_TOKEN gate`() {
+        val worker = TgConstants.CLOUDFLARE_WORKER_JS_CODE
+        assertTrue(worker.contains("AUTH_TOKEN"))
+        assertTrue(worker.contains("timingSafeEqualString"))
+        assertTrue(worker.contains("X-Mirrly-Token"))
+        assertTrue(worker.contains("status: 401"))
+    }
+
+    @Test
+    fun `deploy bat verifies pinned SHA256 without Invoke-Expression`() {
+        val rootDir = java.io.File("..").canonicalFile
+        val deployBat = java.io.File(rootDir, "tools/deploy-worker/deploy.bat").readText()
+        val deployPs1Bytes = java.io.File(rootDir, "tools/deploy-worker/deploy.ps1").readBytes()
+
+        assertTrue(!deployBat.contains("Invoke-Expression", ignoreCase = true))
+        assertTrue(deployBat.contains("Get-FileHash -Algorithm SHA256"))
+
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(deployPs1Bytes)
+        val expectedSha = digest.joinToString("") { "%02X".format(it) }
+        assertTrue(
+            deployBat.contains("EXPECTED_DEPLOY_PS1_SHA256=$expectedSha"),
+            "deploy.bat must pin current SHA-256 of deploy.ps1 ($expectedSha); run node tools/deploy-worker/sync-worker.mjs"
+        )
+    }
 }

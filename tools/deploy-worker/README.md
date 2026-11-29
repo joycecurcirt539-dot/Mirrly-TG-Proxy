@@ -7,17 +7,23 @@
 ## Способы запуска
 
 ### 1. Двойной клик на Windows (один файл `deploy.bat`)
-Достаточно скачать **только один файл** `deploy.bat` и запустить его двойным кликом (весь код и логика уже вшиты внутрь).
+Достаточно скачать `deploy.bat` (или всю папку `tools/deploy-worker/`) и запустить его двойным кликом. При отсутствии локального `deploy.ps1` загрузчик скачает его во временный файл, проверит SHA-256 по зашитому контрольному отпечатку и запустит через `-File` без `Invoke-Expression`.
 
 ### 2. Запуск через PowerShell (Windows)
 ```powershell
 .\deploy.ps1
 ```
 
-### 3. Запуск одной строкой без скачивания (PowerShell)
+### 3. Скачивание и запуск с проверкой SHA-256 (PowerShell)
+Не используйте `irm ... | iex` без проверки хеша:
 ```powershell
-irm https://raw.githubusercontent.com/joycecurcirt539-dot/Mirrly-TG-Proxy/main/tools/deploy-worker/deploy.ps1 | iex
+Invoke-WebRequest https://raw.githubusercontent.com/joycecurcirt539-dot/Mirrly-TG-Proxy/main/tools/deploy-worker/deploy.ps1 -OutFile .\deploy.ps1
+Get-FileHash -Algorithm SHA256 .\deploy.ps1
+powershell -ExecutionPolicy Bypass -File .\deploy.ps1
 ```
+
+### 4. Дополнительная защита воркера (`AUTH_TOKEN`)
+По умолчанию воркер ограничивает релей белым списком IP/доменов и портов Telegram. Для приватного доступа задайте секрет `AUTH_TOKEN` через `wrangler secret put AUTH_TOKEN`: при наличии `env.AUTH_TOKEN` запросы к `/`, `/probe`, `/apiws`, `/tcp`, `/tcp-v2` без заголовка `X-Mirrly-Token`, `Authorization: Bearer <token>` или `?token=<token>` отклоняются с кодом `401`.
 
 ### 4. Запуск на Linux / macOS / WSL (Bash)
 ```bash

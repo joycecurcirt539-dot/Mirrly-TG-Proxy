@@ -671,15 +671,18 @@ object WarpProfileParser {
             }
             flushCurrentProxy()
 
-            // Если приватный ключ не найден в warp-common, используем дефолтный
             if (privateKey.isBlank()) {
-                privateKey = "GNwwhRNXM6Ef5ZIFYqJH8aU2Mqt8tHnRPcJp1Lb93G4="
+                return WarpImportResult.Error("В YAML-конфигурации отсутствует приватный ключ (private-key)")
             }
 
             val privBytes = try {
                 Base64.getDecoder().decode(privateKey)
             } catch (_: Exception) {
                 return WarpImportResult.Error("Некорректная Base64-кодировка PrivateKey в YAML")
+            }
+
+            if (privBytes.size != 32) {
+                return WarpImportResult.Error("PrivateKey Curve25519 в YAML должен содержать ровно 32 байта")
             }
 
             val clientPubBytes = Curve25519.computePublicKey(privBytes)

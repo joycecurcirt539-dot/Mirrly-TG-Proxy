@@ -105,6 +105,8 @@ class SnakeController(
     private val isNativeAvailable = AtomicBoolean(false)
     private val reusableBodyBuffer = IntArray(600)
 
+    @get:Synchronized
+    @set:Synchronized
     var wallsKill: Boolean = false
         set(value) {
             field = value
@@ -174,6 +176,7 @@ class SnakeController(
         foodY = (gridHeight / 4)
     }
 
+    @Synchronized
     fun reconfigure(w: Int, h: Int) {
         if (gridWidth == w && gridHeight == h) return
         gridWidth = w
@@ -190,6 +193,7 @@ class SnakeController(
         initFallback()
     }
 
+    @Synchronized
     fun reset() {
         if (isNativeAvailable.get()) {
             try {
@@ -202,6 +206,20 @@ class SnakeController(
         initFallback()
     }
 
+    /**
+     * Atomically evolves one AI generation (if requested), resets the snake,
+     * and returns the refreshed simulation state under the controller monitor.
+     */
+    @Synchronized
+    fun evolveAndReset(evolve: Boolean): SnakeGameState {
+        if (evolve) {
+            trainGeneration()
+        }
+        reset()
+        return getState()
+    }
+
+    @Synchronized
     fun step(manualDir: SnakeDir, isAi: Boolean): Int {
         // Return codes: 0 = Alive, 1 = AteFood, 2 = Died
         if (isNativeAvailable.get()) {
@@ -484,6 +502,7 @@ class SnakeController(
         return count
     }
 
+    @Synchronized
     fun trainGeneration() {
         if (isNativeAvailable.get()) {
             try {
@@ -496,6 +515,7 @@ class SnakeController(
         generation++
     }
 
+    @Synchronized
     fun trainBatch(count: Int) {
         if (isNativeAvailable.get()) {
             try {
@@ -508,6 +528,7 @@ class SnakeController(
         generation += count
     }
 
+    @Synchronized
     fun resetAi(useSmartBaseline: Boolean = true) {
         if (isNativeAvailable.get()) {
             try {
@@ -521,6 +542,7 @@ class SnakeController(
         bestFitness = if (useSmartBaseline) 125000f else 0f
     }
 
+    @Synchronized
     fun setPopulationSize(size: Int) {
         if (isNativeAvailable.get()) {
             try {
@@ -531,6 +553,7 @@ class SnakeController(
         }
     }
 
+    @Synchronized
     fun setMutationRate(rate: Float) {
         if (isNativeAvailable.get()) {
             try {
@@ -541,6 +564,7 @@ class SnakeController(
         }
     }
 
+    @Synchronized
     fun getState(): SnakeGameState {
         if (isNativeAvailable.get()) {
             try {

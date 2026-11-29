@@ -17,33 +17,33 @@
  */
 
 package com.mirrly.tgproxy.ui
-import com.mirrly.tgproxy.ui.icon.MirrlyIcon
 
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,7 +53,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -69,10 +68,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -91,23 +92,24 @@ import com.mirrly.tgproxy.ui.theme.TextMuted
 import com.mirrly.tgproxy.ui.theme.TextWhite
 import com.mirrly.tgproxy.ui.theme.ThemeAccentMode
 import com.mirrly.tgproxy.ui.theme.ThemePresets
+import com.mirrly.tgproxy.ui.theme.horizontalFadingEdges
 import com.mirrly.tgproxy.ui.theme.springPress
 
 /**
- * Карточка кастомизации цветового профиля в MirrlyUI.
- * Поддерживает:
- * - Выбор режима: По протоколу, Stealth, Пресеты, Material You, Свой цвет.
- * - Интерактивную палитру пресетов (Cyber Ruby, Acid Lime, Electric Amber, Cobalt Blue, Matrix Green).
- * - Спектральный слайдер оттенка HUE и прямой ввод HEX-кода.
+ * Minimalist accent color mode, preset, custom HEX/Hue, and collapsible tone tuning accordion.
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun SettingsThemeAccentCard(
-    onInfoClick: (String) -> Unit
+    expandedInfoKey: String? = null,
+    onToggleInfo: (String) -> Unit = {},
+    onInfoClick: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
     val prefs = MirrlyApplication.instance.prefsManager
+    val animationsDisabled by prefs.animationsDisabledFlow.collectAsState()
 
     val currentMode by prefs.themeAccentModeFlow.collectAsState()
     val currentPresetId by prefs.themePresetIdFlow.collectAsState()
@@ -117,6 +119,7 @@ fun SettingsThemeAccentCard(
     val alpha by prefs.themeAlphaFlow.collectAsState()
 
     var isExpanded by rememberSaveable { mutableStateOf(false) }
+    var showFineTuning by rememberSaveable { mutableStateOf(false) }
 
     val baseActiveColor = remember(currentMode, currentPresetId, customHex) {
         when (currentMode) {
@@ -142,638 +145,408 @@ fun SettingsThemeAccentCard(
         )
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color.Transparent)
-            .border(1.dp, AmoledBorder, RoundedCornerShape(18.dp))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        // Заголовок карточки
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f, fill = false)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.Transparent)
-                        .border(1.dp, AmoledBorder, RoundedCornerShape(10.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clip(CircleShape)
-                            .background(activeColor)
-                    )
-                }
+    val activeModeLabelRes = remember(currentMode) {
+        modes.firstOrNull { it.first == currentMode }?.second ?: R.string.settings_theme_mode_protocol
+    }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_theme_accent_title),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextWhite
+    SettingsAccordionRow(
+        title = stringResource(R.string.settings_theme_accent_title),
+        isExpanded = isExpanded,
+        onToggleExpand = { isExpanded = !isExpanded },
+        summaryText = if (!isExpanded) stringResource(activeModeLabelRes) else null,
+        summaryColor = activeColor,
+        accentColor = activeColor,
+        leadingIconSlot = {
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(activeColor)
+            )
+        },
+        rowKey = "appearance_theme",
+        inlineDesc = stringResource(R.string.settings_inline_theme_accent),
+        expandedInfoKey = expandedInfoKey,
+        onToggleInfo = onToggleInfo
+    ) {
+        val modeScrollState = rememberScrollState()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalFadingEdges(modeScrollState)
+                .horizontalScroll(modeScrollState),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            modes.forEach { (mode, labelRes) ->
+                SettingsOptionChip(
+                    label = stringResource(labelRes),
+                    selected = currentMode == mode,
+                    accentColor = activeColor,
+                    horizontalPadding = 10.dp,
+                    verticalPadding = 7.dp,
+                    onClick = { prefs.setThemeAccentMode(mode) }
+                )
+            }
+        }
+
+        if (currentMode == ThemeAccentMode.MONET && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            Text(
+                text = stringResource(R.string.settings_theme_desc_monet_unsupported),
+                fontSize = 11.5.sp,
+                color = TextMuted
+            )
+        }
+
+        AnimatedVisibility(
+            visible = currentMode == ThemeAccentMode.PRESET,
+            enter = if (animationsDisabled) EnterTransition.None else expandVertically(
+                tween(200, easing = FastOutSlowInEasing)
+            ) + fadeIn(tween(160)),
+            exit = if (animationsDisabled) ExitTransition.None else shrinkVertically(
+                tween(160, easing = FastOutSlowInEasing)
+            ) + fadeOut(tween(120))
+        ) {
+            val presetScrollState = rememberScrollState()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalFadingEdges(presetScrollState)
+                    .horizontalScroll(presetScrollState),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ThemePresets.all.forEach { preset ->
+                    val isSelected = currentPresetId.equals(preset.id, ignoreCase = true)
+                    val borderColor by animateColorAsState(
+                        targetValue = if (isSelected) preset.primaryColor else AmoledBorder,
+                        animationSpec = tween(if (animationsDisabled) 0 else 160),
+                        label = "presetBorder_${preset.id}"
                     )
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .size(18.dp)
-                            .clip(CircleShape)
-                            .springPress()
-                            .clickable {
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (isSelected) preset.primaryColor.copy(alpha = 0.12f) else Color.Transparent)
+                            .border(1.dp, borderColor, RoundedCornerShape(9.dp))
+                            .springPress(onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onInfoClick("theme_accent_info")
-                            },
-                        contentAlignment = Alignment.Center
+                                prefs.setThemePresetId(preset.id)
+                            })
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        MirrlyIcon(
-                            id = R.drawable.ic_info_circle,
-                            contentDescription = null,
-                            tint = TextMuted,
-                            modifier = Modifier.size(14.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(preset.primaryColor)
+                        )
+                        Text(
+                            text = stringResource(preset.nameResId),
+                            fontSize = 11.5.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) TextWhite else TextMuted,
+                            maxLines = 1
                         )
                     }
                 }
             }
-
-            // Переключатель разворачивания
-            SettingsCollapseButton(
-                isExpanded = isExpanded,
-                onToggle = { isExpanded = !isExpanded },
-                accentColor = activeColor
-            )
         }
 
-        // Развернутая секция настроек
         AnimatedVisibility(
-            visible = isExpanded,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically()
+            visible = currentMode == ThemeAccentMode.CUSTOM,
+            enter = if (animationsDisabled) EnterTransition.None else expandVertically(
+                tween(200, easing = FastOutSlowInEasing)
+            ) + fadeIn(tween(160)),
+            exit = if (animationsDisabled) ExitTransition.None else shrinkVertically(
+                tween(160, easing = FastOutSlowInEasing)
+            ) + fadeOut(tween(120))
         ) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.padding(top = 4.dp)
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = stringResource(R.string.settings_theme_accent_desc),
-                    fontSize = 12.sp,
-                    color = TextMuted,
-                    lineHeight = 17.sp
-                )
-
-                // Горизонтальный ряд режимов темы
+                val quickColors = remember {
+                    listOf("#00F5D4", "#00BBF9", "#2979FF", "#9D4EDD", "#FF007F", "#FF2A6D", "#FF6B2B", "#00E676")
+                }
+                val swatchScrollState = rememberScrollState()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .horizontalFadingEdges(swatchScrollState)
+                        .horizontalScroll(swatchScrollState),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    modes.forEach { (mode, labelRes) ->
-                        val isSelected = currentMode == mode
-                        val borderColor by animateColorAsState(
-                            targetValue = if (isSelected) activeColor else AmoledBorder,
-                            label = "theme_mode_border"
-                        )
-                        val textColor by animateColorAsState(
-                            targetValue = if (isSelected) TextWhite else TextMuted,
-                            label = "theme_mode_text"
-                        )
-
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isSelected) activeColor.copy(alpha = 0.12f) else Color.Transparent,
-                            border = BorderStroke(1.dp, borderColor),
+                    quickColors.forEach { hex ->
+                        val color = ColorEngine.parseHexColor(hex) ?: Color.Cyan
+                        val isSelected = customHex.equals(hex, ignoreCase = true)
+                        Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(color.copy(alpha = if (isSelected) 0.30f else 0.12f))
+                                .border(if (isSelected) 1.5.dp else 1.dp, if (isSelected) color else AmoledBorder, CircleShape)
                                 .springPress(onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    prefs.setThemeAccentMode(mode)
-                                })
-                        ) {
-                            Text(
-                                text = stringResource(labelRes),
-                                fontSize = 11.5.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = textColor,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Пояснение выбранного режима
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color.Transparent,
-                    border = BorderStroke(1.dp, AmoledBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            text = when (currentMode) {
-                                ThemeAccentMode.PROTOCOL_DEFAULT -> stringResource(R.string.settings_theme_desc_protocol)
-                                ThemeAccentMode.STEALTH -> stringResource(R.string.settings_theme_desc_stealth)
-                                ThemeAccentMode.PRESET -> stringResource(R.string.settings_theme_desc_preset)
-                                ThemeAccentMode.MONET -> {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                        stringResource(R.string.settings_theme_desc_monet)
-                                    } else {
-                                        stringResource(R.string.settings_theme_desc_monet_unsupported)
-                                    }
-                                }
-                                ThemeAccentMode.CUSTOM -> stringResource(R.string.settings_theme_desc_custom)
-                            },
-                            fontSize = 11.5.sp,
-                            color = TextMuted,
-                            lineHeight = 15.sp
-                        )
-                    }
-                }
-
-                // Секция пресетов (когда выбран режим PRESET)
-                AnimatedVisibility(
-                    visible = currentMode == ThemeAccentMode.PRESET,
-                    enter = expandVertically(tween(260)) + fadeIn(tween(240)),
-                    exit = shrinkVertically(tween(200)) + fadeOut(tween(180))
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = stringResource(R.string.settings_theme_status_preset),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextWhite
-                        )
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            ThemePresets.all.forEach { preset ->
-                                val isSelected = currentPresetId.equals(preset.id, ignoreCase = true)
-                                val borderColor by animateColorAsState(
-                                    targetValue = if (isSelected) preset.primaryColor else AmoledBorder,
-                                    label = "preset_border"
-                                )
-
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (isSelected) preset.primaryColor.copy(alpha = 0.12f) else Color.Transparent,
-                                    border = BorderStroke(1.dp, borderColor),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .springPress(onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            prefs.setThemePresetId(preset.id)
-                                        })
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(12.dp)
-                                                .clip(CircleShape)
-                                                .background(preset.primaryColor)
-                                        )
-                                        Text(
-                                            text = stringResource(preset.nameResId),
-                                            fontSize = 11.5.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isSelected) TextWhite else TextMuted
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Секция кастомного цвета (когда выбран режим CUSTOM)
-                AnimatedVisibility(
-                    visible = currentMode == ThemeAccentMode.CUSTOM,
-                    enter = expandVertically(tween(260)) + fadeIn(tween(240)),
-                    exit = shrinkVertically(tween(200)) + fadeOut(tween(180))
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        // Быстрые оттенки
-                        Text(
-                            text = stringResource(R.string.settings_theme_custom_palette_quick),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextWhite
-                        )
-
-                        val quickColors = remember {
-                            listOf(
-                                "#00F5D4", // Neon Cyan
-                                "#00BBF9", // Bright Sky
-                                "#2979FF", // Electric Blue
-                                "#9D4EDD", // Cyber Violet
-                                "#FF007F", // Neon Pink
-                                "#FF2A6D", // Crimson Ruby
-                                "#FF6B2B", // Cyber Amber
-                                "#00E676"  // Matrix Green
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            quickColors.forEach { hex ->
-                                val color = ColorEngine.parseHexColor(hex) ?: Color.Cyan
-                                val isSelected = customHex.equals(hex, ignoreCase = true)
-
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(color.copy(alpha = if (isSelected) 0.35f else 0.15f))
-                                        .border(
-                                            width = if (isSelected) 2.dp else 1.dp,
-                                            color = if (isSelected) color else AmoledBorder,
-                                            shape = CircleShape
-                                        )
-                                        .springPress(onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            prefs.setThemeCustomColorHex(hex)
-                                        }),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(14.dp)
-                                            .clip(CircleShape)
-                                            .background(color)
-                                    )
-                                }
-                            }
-                        }
-
-                        // Спектр оттенка (Hue slider)
-                        var sliderHue by rememberSaveable(customHex) {
-                            val parsed = ColorEngine.parseHexColor(customHex) ?: MtprotoAccent
-                            val hsl = ColorEngine.rgbToHsl(parsed.red, parsed.green, parsed.blue)
-                            mutableFloatStateOf(hsl[0])
-                        }
-
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.settings_theme_custom_hue_slider),
-                                    fontSize = 11.5.sp,
-                                    color = TextWhite
-                                )
-                                Text(
-                                    text = "${sliderHue.toInt()}°",
-                                    fontSize = 11.5.sp,
-                                    color = activeColor,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-
-                            // Радужный градиент для слайдера
-                            val hueGradient = remember {
-                                Brush.horizontalGradient(
-                                    listOf(
-                                        Color.Red,
-                                        Color.Yellow,
-                                        Color.Green,
-                                        Color.Cyan,
-                                        Color.Blue,
-                                        Color.Magenta,
-                                        Color.Red
-                                    )
-                                )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(10.dp)
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(hueGradient)
-                            )
-
-                            Slider(
-                                value = sliderHue,
-                                onValueChange = { newHue ->
-                                    sliderHue = newHue
-                                    val generated = ColorEngine.hslToColor(newHue, 0.90f, 0.52f)
-                                    val hexString = String.format("#%02X%02X%02X",
-                                        (generated.red * 255f).toInt(),
-                                        (generated.green * 255f).toInt(),
-                                        (generated.blue * 255f).toInt()
-                                    )
-                                    prefs.setThemeCustomColorHex(hexString)
-                                },
-                                onValueChangeFinished = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                },
-                                valueRange = 0f..360f,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = activeColor,
-                                    activeTrackColor = Color.Transparent,
-                                    inactiveTrackColor = Color.Transparent
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-
-                        // Поле ввода HEX
-                        var inputHexText by remember(customHex) { mutableStateOf(customHex.removePrefix("#")) }
-                        var isInputError by remember { mutableStateOf(false) }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color.Transparent)
-                                .border(
-                                    1.dp,
-                                    if (isInputError) Color(0xFFFF4D4D) else AmoledBorder,
-                                    RoundedCornerShape(12.dp)
-                                )
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    prefs.setThemeCustomColorHex(hex)
+                                }),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = "#",
-                                fontSize = 13.sp,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                color = TextMuted
-                            )
-
-                            BasicTextField(
-                                value = inputHexText,
-                                onValueChange = { raw ->
-                                    val filtered = raw.filter { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }.take(8)
-                                    inputHexText = filtered
-                                    val parsed = ColorEngine.parseHexColor(filtered)
-                                    if (parsed != null && (filtered.length == 6 || filtered.length == 8)) {
-                                        isInputError = false
-                                        prefs.setThemeCustomColorHex("#$filtered")
-                                    } else if (filtered.length >= 6) {
-                                        isInputError = true
-                                    } else {
-                                        isInputError = false
-                                    }
-                                },
-                                textStyle = TextStyle(
-                                    color = TextWhite,
-                                    fontSize = 13.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    capitalization = KeyboardCapitalization.Characters,
-                                    imeAction = ImeAction.Done
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onDone = {
-                                        focusManager.clearFocus()
-                                    }
-                                ),
-                                cursorBrush = SolidColor(activeColor),
-                                modifier = Modifier.weight(1f)
-                            )
-
                             Box(
                                 modifier = Modifier
-                                    .size(20.dp)
+                                    .size(12.dp)
                                     .clip(CircleShape)
-                                    .background(activeColor)
-                                    .border(1.dp, AmoledBorder, CircleShape)
+                                    .background(color)
                             )
                         }
                     }
                 }
 
-                // Секция тонкой настройки: Яркость, Насыщенность, Прозрачность
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                var sliderHue by rememberSaveable(customHex) {
+                    val parsed = ColorEngine.parseHexColor(customHex) ?: MtprotoAccent
+                    val hsl = ColorEngine.rgbToHsl(parsed.red, parsed.green, parsed.blue)
+                    mutableFloatStateOf(hsl[0])
+                }
+                val hueGradient = remember {
+                    Brush.horizontalGradient(
+                        listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = stringResource(R.string.settings_theme_adjustments_title),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            text = stringResource(R.string.settings_theme_custom_hue_slider),
+                            fontSize = 12.sp,
                             color = TextWhite
                         )
-                        AnimatedVisibility(
-                            visible = brightness != 1.0f || saturation != 1.0f || alpha != 1.0f,
-                            enter = expandHorizontally(tween(200)) + fadeIn(tween(200)),
-                            exit = shrinkHorizontally(tween(160)) + fadeOut(tween(160))
-                        ) {
-                            Text(
-                                text = stringResource(R.string.settings_theme_adjustments_reset),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = activeColor,
-                                modifier = Modifier
-                                    .springPress(onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        prefs.resetThemeAdjustments()
-                                    })
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
+                        Text(
+                            text = "${sliderHue.toInt()}°",
+                            fontSize = 11.5.sp,
+                            color = activeColor,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
-
-                    // 1. Яркость (Brightness) 30%..150%
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color.Transparent,
-                        border = BorderStroke(1.dp, AmoledBorder),
-                        modifier = Modifier.fillMaxWidth()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(32.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(R.string.settings_theme_brightness),
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = TextWhite
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.settings_theme_brightness_desc),
-                                        fontSize = 10.sp,
-                                        color = TextMuted
-                                    )
-                                }
-                                Text(
-                                    text = "${(brightness * 100).toInt()}%",
-                                    fontSize = 11.5.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    color = activeColor
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(hueGradient)
+                        )
+                        Slider(
+                            value = sliderHue,
+                            onValueChange = { newHue ->
+                                sliderHue = newHue
+                                val generated = ColorEngine.hslToColor(newHue, 0.90f, 0.52f)
+                                val hexString = String.format(
+                                    "#%02X%02X%02X",
+                                    (generated.red * 255f).toInt(),
+                                    (generated.green * 255f).toInt(),
+                                    (generated.blue * 255f).toInt()
                                 )
-                            }
-                            Slider(
-                                value = brightness,
-                                onValueChange = { prefs.setThemeBrightness(it) },
-                                onValueChangeFinished = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                },
-                                valueRange = 0.3f..1.5f,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = activeColor,
-                                    activeTrackColor = activeColor,
-                                    inactiveTrackColor = AmoledBorder
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-
-                    // 2. Насыщенность (Saturation) 0%..150%
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color.Transparent,
-                        border = BorderStroke(1.dp, AmoledBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(R.string.settings_theme_saturation),
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = TextWhite
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.settings_theme_saturation_desc),
-                                        fontSize = 10.sp,
-                                        color = TextMuted
-                                    )
-                                }
-                                Text(
-                                    text = "${(saturation * 100).toInt()}%",
-                                    fontSize = 11.5.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    color = activeColor
-                                )
-                            }
-                            Slider(
-                                value = saturation,
-                                onValueChange = { prefs.setThemeSaturation(it) },
-                                onValueChangeFinished = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                },
-                                valueRange = 0.0f..1.5f,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = activeColor,
-                                    activeTrackColor = activeColor,
-                                    inactiveTrackColor = AmoledBorder
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-
-                    // 3. Прозрачность (Alpha / Opacity) 20%..100%
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color.Transparent,
-                        border = BorderStroke(1.dp, AmoledBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(R.string.settings_theme_alpha),
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = TextWhite
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.settings_theme_alpha_desc),
-                                        fontSize = 10.sp,
-                                        color = TextMuted
-                                    )
-                                }
-                                Text(
-                                    text = "${(alpha * 100).toInt()}%",
-                                    fontSize = 11.5.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    color = activeColor
-                                )
-                            }
-                            Slider(
-                                value = alpha,
-                                onValueChange = { prefs.setThemeAlpha(it) },
-                                onValueChangeFinished = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                },
-                                valueRange = 0.2f..1.0f,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = activeColor,
-                                    activeTrackColor = activeColor,
-                                    inactiveTrackColor = AmoledBorder
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
+                                prefs.setThemeCustomColorHex(hexString)
+                            },
+                            onValueChangeFinished = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            },
+                            valueRange = 0f..360f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = activeColor,
+                                activeTrackColor = Color.Transparent,
+                                inactiveTrackColor = Color.Transparent
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
+
+                var inputHexText by remember(customHex) { mutableStateOf(customHex.removePrefix("#")) }
+                var isInputError by remember { mutableStateOf(false) }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 36.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .border(
+                            1.dp,
+                            if (isInputError) Color(0xFFFF4D4D) else AmoledBorder,
+                            RoundedCornerShape(9.dp)
+                        )
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "#",
+                        fontSize = 12.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        color = TextMuted
+                    )
+                    BasicTextField(
+                        value = inputHexText,
+                        onValueChange = { raw ->
+                            val filtered = raw.filter { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }.take(8)
+                            inputHexText = filtered
+                            val parsed = ColorEngine.parseHexColor(filtered)
+                            if (parsed != null && (filtered.length == 6 || filtered.length == 8)) {
+                                isInputError = false
+                                prefs.setThemeCustomColorHex("#$filtered")
+                            } else {
+                                isInputError = filtered.length >= 6
+                            }
+                        },
+                        textStyle = TextStyle(
+                            color = TextWhite,
+                            fontSize = 12.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Characters,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                        cursorBrush = SolidColor(activeColor),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(activeColor)
+                            .border(1.dp, AmoledBorder, CircleShape)
+                    )
+                }
+            }
+        }
+
+        SettingsRowDivider()
+
+        val hasCustomTone = brightness != 1.0f || saturation != 1.0f || alpha != 1.0f
+        val toneChevronRot by animateFloatAsState(
+            targetValue = if (showFineTuning) 180f else 0f,
+            animationSpec = tween(if (animationsDisabled) 0 else 180),
+            label = "toneChevron"
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    showFineTuning = !showFineTuning
+                }
+                .padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.settings_theme_adjustments_title),
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = TextWhite,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp)
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (hasCustomTone) {
+                    Text(
+                        text = stringResource(R.string.settings_theme_adjustments_reset),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = activeColor,
+                        modifier = Modifier.springPress(onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            prefs.resetThemeAdjustments()
+                        })
+                    )
+                } else if (!showFineTuning) {
+                    Text(
+                        text = "${(brightness * 100).toInt()}% · ${(saturation * 100).toInt()}% · ${(alpha * 100).toInt()}%",
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = TextMuted
+                    )
+                }
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_arrow_down),
+                    contentDescription = null,
+                    tint = if (showFineTuning) activeColor else TextMuted,
+                    modifier = Modifier
+                        .size(14.dp)
+                        .graphicsLayer { rotationZ = toneChevronRot }
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showFineTuning,
+            enter = if (animationsDisabled) EnterTransition.None else expandVertically(
+                tween(200, easing = FastOutSlowInEasing)
+            ) + fadeIn(tween(160)),
+            exit = if (animationsDisabled) ExitTransition.None else shrinkVertically(
+                tween(160, easing = FastOutSlowInEasing)
+            ) + fadeOut(tween(120))
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                SettingsCompactSliderRow(
+                    label = stringResource(R.string.settings_theme_brightness),
+                    valueText = "${(brightness * 100).toInt()}%",
+                    value = brightness,
+                    onValueChange = { prefs.setThemeBrightness(it) },
+                    onValueChangeFinished = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    },
+                    valueRange = 0.3f..1.5f,
+                    accentColor = activeColor
+                )
+                SettingsCompactSliderRow(
+                    label = stringResource(R.string.settings_theme_saturation),
+                    valueText = "${(saturation * 100).toInt()}%",
+                    value = saturation,
+                    onValueChange = { prefs.setThemeSaturation(it) },
+                    onValueChangeFinished = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    },
+                    valueRange = 0.0f..1.5f,
+                    accentColor = activeColor
+                )
+                SettingsCompactSliderRow(
+                    label = stringResource(R.string.settings_theme_alpha),
+                    valueText = "${(alpha * 100).toInt()}%",
+                    value = alpha,
+                    onValueChange = { prefs.setThemeAlpha(it) },
+                    onValueChangeFinished = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    },
+                    valueRange = 0.2f..1.0f,
+                    accentColor = activeColor
+                )
             }
         }
     }

@@ -212,6 +212,7 @@ class TransportPoolSizeTest {
         val kotlinProxyConfig = File("src/main/kotlin/com/mirrly/tgproxy/core/ProxyConfig.kt").canonicalFile.readText()
         val localProxy = File("src/main/kotlin/com/mirrly/tgproxy/core/LocalProxyServer.kt").canonicalFile.readText()
         val settingsUi = File("..", "app/src/main/java/com/mirrly/tgproxy/ui/SettingsScreen.kt").canonicalFile.readText()
+        val settingsNetworkTab = File("..", "app/src/main/java/com/mirrly/tgproxy/ui/SettingsNetworkTab.kt").canonicalFile.readText()
         val homeUi = File("..", "app/src/main/java/com/mirrly/tgproxy/ui/HomeScreen.kt").canonicalFile.readText()
         val preferences = File("..", "app/src/main/java/com/mirrly/tgproxy/service/PreferencesManager.kt").canonicalFile.readText()
         val nativeRuntimeTest = File("../..", "mirrlyengine/tests/transport_pool_contract.rs").canonicalFile.readText()
@@ -241,9 +242,10 @@ class TransportPoolSizeTest {
         assertTrue(kotlinProxyConfig.contains("fun getGlobalEstablishmentBudget(isMobile: Boolean): Int"))
         assertFalse(kotlinNativeProxy.contains("val requestedPoolSize: Int"))
 
-        // 5. Runtime and both UI surfaces consume the same native-backed status.
+        // 5. Runtime and UI surfaces consume native-backed status and delegate SpeedPreset controls.
         assertTrue(localProxy.contains("val transportPoolStatus:"))
-        assertTrue(settingsUi.contains("server.transportPoolStatus.collectAsState()"))
+        assertTrue(settingsUi.contains("SettingsNetworkTab("))
+        assertTrue(settingsNetworkTab.contains("onPresetSelect(preset)"))
         assertTrue(homeUi.contains("app.proxyServer.transportPoolStatus.collectAsState()"))
         assertTrue(preferences.contains("mtproto_standby_per_active_slot"))
         assertTrue(nativeRuntimeTest.contains("requested_effective_budget_and_socks_flows_share_one_contract"))

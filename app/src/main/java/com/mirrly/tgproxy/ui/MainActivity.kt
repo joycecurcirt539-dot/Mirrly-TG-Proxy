@@ -522,14 +522,14 @@ class MainActivity : ComponentActivity() {
                 }
                 val customWallpaperImage = rememberWallpaperImage(previewFile, customWallpaperRevision)
 
-                var settingsInitialCategory by remember { mutableStateOf(SettingsCategory.ALL) }
+                var settingsInitialCategory by remember { mutableStateOf(SettingsCategory.NETWORK) }
                 var settingsCategoryNonce by remember { mutableIntStateOf(0) }
                 var expandWallpaperOnSettingsOpen by remember { mutableStateOf(false) }
 
                 // Stable callbacks for child screens (Enables Smart Recomposition Skipping)
                 val onOpenSettings = remember {
                     {
-                        settingsInitialCategory = SettingsCategory.ALL
+                        settingsInitialCategory = SettingsCategory.NETWORK
                         expandWallpaperOnSettingsOpen = false
                         settingsCategoryNonce++
                         navigateTo("settings")
@@ -1615,7 +1615,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenWallpaperSettings = {
                                 app.prefsManager.dismissPendingMigratedWallpaperNotice()
-                                settingsInitialCategory = SettingsCategory.MISC
+                                settingsInitialCategory = SettingsCategory.APPEARANCE
                                 expandWallpaperOnSettingsOpen = true
                                 settingsCategoryNonce++
                                 navigateTo("settings")
@@ -1764,7 +1764,15 @@ class MainActivity : ComponentActivity() {
                 ((scheme == "https" || scheme == "http") && (host == "mirrly.app" || host == "www.mirrly.app" || host == "mirrly.me" || host == "www.mirrly.me") && path.startsWith("/oauth"))
 
         if (isOAuth) {
-            com.mirrly.tgproxy.core.AppLogger.i("MainActivity", "Returned from Cloudflare OAuth flow ($data)")
+            val sanitizedUri = buildString {
+                if (scheme.isNotEmpty()) append(scheme).append("://")
+                if (host.isNotEmpty()) append(host)
+                append(data.path.orEmpty())
+                if (!data.encodedQuery.isNullOrEmpty() || !data.encodedFragment.isNullOrEmpty()) {
+                    append("?[REDACTED]")
+                }
+            }
+            com.mirrly.tgproxy.core.AppLogger.i("MainActivity", "Returned from Cloudflare OAuth flow ($sanitizedUri)")
             val rawData = data.toString()
             if (rawData.contains("code=")) {
                 com.mirrly.tgproxy.service.cloudflare.CloudflareOAuthManager.processCallbackUrl(rawData)

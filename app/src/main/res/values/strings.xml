@@ -99,10 +99,10 @@
     <!-- Settings Language Section -->
     <string name="settings_section_language">Язык интерфейса</string>
     <string name="settings_section_language_desc">Выбор предпочтительного языка приложения</string>
-    <string name="settings_language_system">Авто (Системный)</string>
-    <string name="settings_language_ru">Русский (Russian)</string>
+    <string name="settings_language_system">Системный</string>
+    <string name="settings_language_ru">Русский</string>
     <string name="settings_language_en">English</string>
-    <string name="settings_language_fa">فارسی (Persian)</string>
+    <string name="settings_language_fa">فارسی</string>
     <string name="settings_onboarding_replay">Вводное руководство</string>
     <string name="settings_onboarding_replay_desc">Повторный просмотр вводного экрана приложения</string>
 
@@ -304,31 +304,31 @@
     <string name="settings_network_title">СЕТЬ</string>
     <string name="settings_port_mtproto">Порт MTProto</string>
     <string name="settings_port_range_hint">Введите число от 1 до 65535</string>
-    <string name="settings_port_mtproto_desc">Локальный порт для Telegram</string>
-    <string name="settings_secret_hex">Секретный ключ (Hex)</string>
+    <string name="settings_port_mtproto_desc">Локальный порт для подключения Telegram</string>
+    <string name="settings_secret_hex">Секретный ключ</string>
     <string name="settings_port_socks5">Порт SOCKS5</string>
-    <string name="settings_port_socks5_desc">Локальный TCP Relay порт</string>
+    <string name="settings_port_socks5_desc">Локальный TCP-порт для Telegram</string>
     <string name="settings_socks5_auth_title">Авторизация SOCKS5</string>
     <string name="settings_socks5_auth_open">ОТКРЫТЫЙ</string>
     <string name="settings_login">Логин</string>
-    <string name="settings_login_open_desc">Без логина (открытый)</string>
+    <string name="settings_login_open_desc">Без логина</string>
     <string name="settings_password">Пароль</string>
-    <string name="settings_password_open_desc">Без пароля (открытый)</string>
-    <string name="settings_btn_generate_creds">Сгенерировать логин и пароль</string>
+    <string name="settings_password_open_desc">Без пароля</string>
+    <string name="settings_btn_generate_creds">Сгенерировать</string>
     <string name="settings_btn_clear">Очистить</string>
     <string name="settings_perf_title">ПРОИЗВОДИТЕЛЬНОСТЬ</string>
-    <string name="settings_wspool_modes">Режимы пропускной способности (WsPool)</string>
+    <string name="settings_wspool_modes">Пул WebSocket</string>
     <string name="settings_speed_eco">Эко</string>
     <string name="settings_speed_balance">Баланс</string>
     <string name="settings_speed_turbo">Турбо</string>
     <string name="settings_speed_ultra">Ультра</string>
     <string name="settings_speed_auto">Авто</string>
-    <string name="settings_nagle_title">Алгоритм Нагла (Nagle)</string>
-    <string name="settings_nagle_on">Включен (Рекомендуется)</string>
-    <string name="settings_nagle_off">Выключен (Опасно)</string>
-    <string name="settings_nagle_status_on">Включен: объединение мелких пакетов (RFC 896), максимальная стабильность на мобильной сети</string>
-    <string name="settings_nagle_status_off">Выключен (TCP_NODELAY): прямая отправка без буферизации</string>
-    <string name="settings_nagle_warning">Внимание: отключение алгоритма Нагла принудительно включает немедленную отправку мелких пакетов (TCP_NODELAY). Это ухудшает работу на нестабильной или мобильной сети, увеличивает потери и нагрузку на радиоканал.</string>
+    <string name="settings_nagle_title">Алгоритм Нагла</string>
+    <string name="settings_nagle_on">Включен</string>
+    <string name="settings_nagle_off">Выключен</string>
+    <string name="settings_nagle_status_on">Объединяет мелкие пакеты для стабильной работы в мобильной сети</string>
+    <string name="settings_nagle_status_off">Отправляет мелкие пакеты сразу без задержки и буферизации</string>
+    <string name="settings_nagle_warning">Отключение алгоритма Нагла ускоряет отклик, но на слабой мобильной сети может вызывать потери пакетов.</string>
     <string name="settings_tcp_nodelay_title">Алгоритм Нагла (Nagle)</string>
     <string name="settings_tcp_nodelay_on">Включен (Рекомендуется)</string>
     <string name="settings_tcp_nodelay_off">Выключен (Опасно)</string>
@@ -368,7 +368,7 @@
     <string name="autostart_version_warning">Внимание: в зависимости от версии Android (11, 12, 13, 14, 15) и конкретной сборки прошивки названия разделов и пунктов меню могут незначительно отличаться.</string>
     <string name="autostart_select_os_label">Выберите вашу систему:</string>
     <string name="autostart_btn_open_settings">Открыть настройки приложения</string>
-    <string name="settings_sleep_timer_title">Таймер сна (автоотключение)</string>
+    <string name="settings_sleep_timer_title">Таймер сна</string>
     <string name="settings_sleep_timer_active">Активен • Отключение через %1$s</string>
     <string name="settings_sleep_timer_off">Выключен • Нажмите для выбора интервала</string>
     <string name="settings_schedule_title">Расписание работы прокси</string>
@@ -2008,8 +2008,8 @@
     <string name="battery_guard_reason_powersave">Активирован системный режим энергосбережения Android</string>
     <string name="battery_guard_stop_reason">Защита аккумулятора: %1$s</string>
     <string name="schedule_mode_every_day">Каждый день</string>
-    <string name="schedule_mode_weekdays">Будни (Пн-Пт)</string>
-    <string name="schedule_mode_weekends">Выходные (Сб-Вс)</string>
+    <string name="schedule_mode_weekdays">Будни · Пн–Пт</string>
+    <string name="schedule_mode_weekends">Выходные · Сб–Вс</string>
     <string name="schedule_mode_custom">Выбранные дни</string>
     <string name="schedule_disabled">Расписание выключено</string>
     <string name="update_err_http">Ошибка загрузки HTTP %1$d</string>
@@ -2085,7 +2085,7 @@
     <string name="settings_happy_eyeballs_desc">Таймаут ожидания ответа IPv6 перед параллельным запуском IPv4. По стандарту 200 мс гарантирует отсутствие зависаний при деградации IPv6.</string>
     <string name="settings_ip_family_title">Стек сетевых протоколов</string>
     <string name="settings_ip_family_desc">Выбор используемых версий IP. Dual-Stack обеспечивает максимальную стабильность, IPv4-only исключает сбои на сетях без поддержки IPv6.</string>
-    <string name="settings_ip_family_dual">Dual-Stack (IPv4/IPv6)</string>
+    <string name="settings_ip_family_dual">Dual-Stack</string>
     <string name="settings_ip_family_v4">Только IPv4</string>
     <string name="settings_ip_family_v6">Приоритет IPv6</string>
     <string name="settings_warp_anycast_title">Кастомный Anycast эндпоинт WARP</string>
@@ -2647,7 +2647,7 @@
     <string name="preflight_phase_3_ready">[3/3] Прокси-сервер активен и готов к работе</string>
 
     <!-- SOCKS5 Optimistic Early Response (0x00) -->
-    <string name="settings_socks5_optimistic_title">Оптимистичный ответ SOCKS5 (0x00)</string>
+    <string name="settings_socks5_optimistic_title">Оптимистичный ответ SOCKS5</string>
     <string name="settings_socks5_optimistic_desc">Мгновенный ответ клиенту до завершения рукопожатия с Worker</string>
     <string name="settings_socks5_optimistic_card_title">О предотвращении таймаутов на медленных сетях</string>
     <string name="settings_socks5_optimistic_card_desc">Клиент Telegram имеет жесткий внутренний таймаут подключения (3-5 с). На нестабильных мобильных сетях (LTE/3G) полное WSS-рукопожатие с Cloudflare Worker может превысить этот лимит, вызывая сброс соединения клиентом.\n\nПри включенной опции нативный Rust-движок мгновенно отправляет ответ об успешном подключении (0x05 0x00), а первые пакеты буферизуются во внутреннем канале Tokio до готовности исходящего WSS-сокета. Отключение переводит прокси в строгий режим ожидания завершения TLS/WSS.</string>
@@ -2660,7 +2660,7 @@
 
     <!-- Warm Pool Telemetry & Force Mobile / Hotspot Mode -->
     <string name="warm_pool_summary">Пул: %1$d/%2$d</string>
-    <string name="settings_force_mobile_title">Сотовый профиль (Хотспот)</string>
+    <string name="settings_force_mobile_title">Сотовый профиль</string>
     <string name="settings_force_mobile_desc">Принудительно применять профиль мобильной сети при раздаче по Wi-Fi или слабой связи</string>
     <string name="settings_force_mobile_card_title">Оптимизация прогрева потоков при раздаче интернета</string>
     <string name="settings_force_mobile_card_desc">Если интернет раздается с другого смартфона по Wi-Fi, Android ошибочно определяет сеть как домашний широкополосный Wi-Fi. При этом движок запускает до 12 одновременных TLS-рукопожатий, перегружая буфер модема раздающего устройства.\n\nВключение этого режима переключает сетевой профиль на мобильный (LTE): ступенчатый бережный прогрев, оптимизированный размер пула потоков и расширенные таймауты адаптации.</string>
@@ -2744,7 +2744,7 @@
     <!-- Theme Accent & Customization -->
     <string name="settings_theme_accent_title">Цветовой профиль</string>
     <string name="settings_theme_accent_desc">Стиль подсветки, монохромный режим или пользовательский неоновый акцент</string>
-    <string name="settings_theme_mode_protocol">По протоколу</string>
+    <string name="settings_theme_mode_protocol">Протокол</string>
     <string name="settings_theme_mode_stealth">Stealth</string>
     <string name="settings_theme_mode_preset">Пресеты</string>
     <string name="settings_theme_mode_monet">Material You</string>
@@ -2884,7 +2884,7 @@
     <!-- Procedural AGSL Shaders (Android 13+) -->
     <string name="settings_customization_wallpaper_mode_photo">Фото</string>
     <string name="settings_customization_wallpaper_mode_video">Видео</string>
-    <string name="settings_customization_wallpaper_mode_shader">Процедурный шейдер</string>
+    <string name="settings_customization_wallpaper_mode_shader">Шейдер</string>
     <string name="settings_customization_wallpaper_shader_title">Процедурные AGSL шейдеры</string>
     <string name="settings_customization_wallpaper_shader_notice">Доступно на Android 13 и новее</string>
     <string name="settings_customization_wallpaper_shader_grid">Horizon Grid</string>
@@ -3230,4 +3230,141 @@
     <string name="port_conflict_resolved_ports_summary">Свободны порты: MTProto %1$d · SOCKS5 %2$d</string>
     <string name="port_conflict_toast_ports_updated">Порты обновлены: %1$s</string>
     <string name="port_conflict_toast_no_free_port">Не удалось подобрать свободный порт автоматически</string>
+
+    <!-- Media Rescue & Anti-Block Settings -->
+    <string name="settings_category_media">Медиа</string>
+    <string name="settings_media_section_title">ЗАГРУЗКА МЕДИА И ОБХОД БЛОКИРОВОК</string>
+    <string name="settings_media_section_subtitle">По умолчанию все переключатели выключены и не затрагивают стабильные сети. Включайте точечно, если чаты работают, но фото, видео или кружки не загружаются.</string>
+    <string name="settings_media_group_both">ДЛЯ FLOWSEAL CDN И CLOUDFLARE WORKER</string>
+    <string name="settings_media_group_cdn_only">ТОЛЬКО ДЛЯ FLOWSEAL CDN</string>
+    <string name="settings_media_group_worker_only">ТОЛЬКО ДЛЯ CLOUDFLARE WORKER</string>
+    <string name="settings_media_tls_split_all_title">Фрагментация SNI на всех доменах</string>
+    <string name="settings_media_tls_split_all_desc">Flowseal CDN и Cloudflare Worker · Разрезает TLS ClientHello по границе SNI на доменах co.uk, com и личных доменах воркеров при включенном TLS 443</string>
+    <string name="settings_media_http_fallback_title">Резервный переход на порт 80 HTTP</string>
+    <string name="settings_media_http_fallback_desc">Flowseal CDN и Cloudflare Worker · Автоматически открывает WebSocket по порту 80 при сбросе или таймауте TLS 443 со стороны ТСПУ · Сквозное шифрование MTProto сохраняется</string>
+    <string name="settings_media_safe_socks5_title">Подтвержденное рукопожатие SOCKS5 для медиа</string>
+    <string name="settings_media_safe_socks5_desc">Flowseal CDN и Cloudflare Worker · Только режим SOCKS5 · Отправляет подтверждение медиасокетам DC4 после готовности туннеля, устраняя зависание загрузки фото и видео</string>
+    <string name="settings_media_cdn_stripe_title">Чередование доменов CDN против 429</string>
+    <string name="settings_media_cdn_stripe_desc">Только Flowseal CDN · Распределяет параллельные потоки скачивания медиа между 4 быстрыми доменами Anycast вместо одного узла</string>
+    <string name="settings_media_gateway_title">Целевой медиашлюз Telegram DC2 и DC4</string>
+    <string name="settings_media_gateway_desc">Только Cloudflare Worker · Определяет целевой IP медиаузла в параметре dst на личном воркере · На Flowseal CDN не влияет</string>
+    <string name="settings_media_gateway_opt_default">Стандарт · 93 и 52</string>
+    <string name="settings_media_gateway_opt_220">Шлюз 149.154.167.220</string>
+    <string name="settings_media_gateway_opt_passthrough">Прямой IP клиента</string>
+    <string name="settings_media_gateway_hint_default">Стандартный маршрут воркера · DC4 направляется на 149.154.167.93, медиа DC2 на 149.154.167.52</string>
+    <string name="settings_media_gateway_hint_220">Единый медиашлюз Flowseal 149.154.167.220 · Помогает, когда узел Cloudflare теряет связь со стандартным адресом .93</string>
+    <string name="settings_media_gateway_hint_passthrough">Передает воркеру точный IPv4-адрес медиаузла, запрошенный клиентом Telegram по протоколу SOCKS5</string>
+    <string name="settings_media_reset_btn">Сбросить настройки медиа</string>
+    <string name="settings_media_reconnect_btn">Обновить пул сокетов</string>
+    <string name="toast_media_rescue_reset">Настройки загрузки медиа возвращены к стандартным</string>
+    <string name="toast_media_sockets_reconnected">Соединения пула обновлены</string>
+    <string name="info_media_rescue_title">Восстановление загрузки медиа</string>
+    <string name="info_media_rescue_body" formatted="false">НАЗНАЧЕНИЕ РАЗДЕЛА:\n• При загрузке фото, голосовых и видео Telegram открывает от 4 до 8 параллельных потоков к медиаузлам DC4 и DC2.\n• На части провайдеров оборудование ТСПУ режет рукопожатия TLS по SNI, а одиночный узел CDN ограничивает параллельные потоки кодом HTTP 429.\n• Все 5 настроек по умолчанию выключены, чтобы не менять маршрутизацию у пользователей со стабильной загрузкой.\n\nДЛЯ FLOWSEAL CDN И CLOUDFLARE WORKER:\n• Фрагментация SNI на всех доменах — разрезает первый пакет TLS ClientHello на любых доменах CDN и кастомных воркерах.\n• Резервный переход на порт 80 HTTP — переключает сокет на порт 80 при блокировке порта 443 без потери шифрования MTProto.\n• Подтвержденное рукопожатие SOCKS5 — отключает ранний ответ локального прокси только для медиапотоков, чтобы Telegram сразу повторял запрос при сбое узла.\n\nТОЛЬКО ДЛЯ FLOWSEAL CDN:\n• Чередование доменов CDN против 429 — распределяет параллельные чанки скачивания между 4 здоровыми доменами Anycast.\n\nТОЛЬКО ДЛЯ CLOUDFLARE WORKER:\n• Целевой медиашлюз DC2 и DC4 — переключает параметр dst личного воркера на резервный медиашлюз 149.154.167.220 или прямой IPv4-адрес клиента.</string>
+
+    <!-- Minimalist Settings Tabs, Groups & Inline Reveal Descriptions -->
+    <string name="settings_category_appearance">Вид</string>
+    <string name="settings_category_about">О проекте</string>
+    <string name="settings_group_protocol">ПРОТОКОЛ</string>
+    <string name="settings_group_uplink">АПЛИНК</string>
+    <string name="settings_group_tuning">НАСТРОЙКИ РЕЖИМА</string>
+    <string name="settings_group_appearance">ОФОРМЛЕНИЕ</string>
+    <string name="settings_group_gestures">ЖЕСТЫ</string>
+    <string name="settings_group_behavior">ПОВЕДЕНИЕ</string>
+    <string name="settings_group_app">ПРИЛОЖЕНИЕ</string>
+    <string name="settings_group_about">ПРОЕКТ И ОБНОВЛЕНИЯ</string>
+
+    <string name="settings_acc_port_keys">Порт и ключи</string>
+    <string name="settings_acc_media">Загрузка медиа</string>
+    <string name="settings_acc_advanced">Расширенные и тюнинг</string>
+    <string name="settings_acc_survival">Устойчивость и питание</string>
+    <string name="settings_guides_title">Обучение</string>
+    <string name="settings_guides_count">3 гайда</string>
+    <string name="settings_vpn_dns_row">DNS-сервер</string>
+    <string name="settings_vpn_split_row">Раздельное туннелирование</string>
+    <string name="settings_vpn_split_count">%1$d прил.</string>
+    <string name="settings_awg_strategy_label">Стратегия обфускации AWG</string>
+    <string name="settings_awg_strategy_fast">Быстрая</string>
+    <string name="settings_awg_strategy_balanced">Баланс</string>
+    <string name="settings_awg_strategy_stealth">Скрытная</string>
+    <string name="settings_awg_strategy_custom">Свой</string>
+    <string name="settings_media_summary_off">Выкл</string>
+    <string name="settings_media_summary_on">%1$d вкл.</string>
+    <string name="settings_survival_summary_ok">Doze разрешён</string>
+    <string name="settings_survival_summary_opt">Ограничено ОС</string>
+    <string name="settings_state_on">Вкл</string>
+    <string name="settings_state_off">Выкл</string>
+    <string name="settings_action_more">Подробнее</string>
+    <string name="settings_anycast_auto_label">Авто</string>
+    <string name="settings_sub_transport">Транспорт и DPI</string>
+    <string name="settings_sub_profile">Сеть и таймауты</string>
+
+    <string name="settings_inline_mtproto_worker">Направляет трафик через ваш Cloudflare Worker вместо общих узлов Flowseal CDN.</string>
+    <string name="settings_inline_socks5_uplink">Cloudflare Worker работает через ваш воркер по WSS. Flowseal CDN подключается сразу через общие узлы без настройки.</string>
+    <string name="settings_inline_vpn_tls">Разрешает Private DNS DoT на порту 853 и резервные проверки TCP 443. Отключите, если оператор режет TLS.</string>
+    <string name="settings_inline_awg_strategy">Задаёт глубину маскировки пакетов WireGuard от фильтров ТСПУ. При обрывах выберите более глубокий режим.</string>
+    <string name="settings_inline_port_mtproto">Локальный порт для подключения Telegram. Меняйте только при конфликте портов с другими приложениями.</string>
+    <string name="settings_inline_secret">Ключ маскировки FakeTLS для подключения клиента Telegram. Обновите ключ, чтобы перевыпустить ссылку прокси.</string>
+    <string name="settings_inline_port_socks5">Локальный TCP-порт для работы Telegram и голосовых звонков через SOCKS5.</string>
+    <string name="settings_inline_socks5_auth">Логин и пароль закрывают локальный порт от других программ на устройстве. Пустые поля оставляют доступ открытым.</string>
+    <string name="settings_inline_media_tls_split">Режет первый пакет TLS ClientHello по SNI на всех доменах. Включайте, если чаты работают, а фото и видео не грузятся.</string>
+    <string name="settings_inline_media_http_fallback">Переключает загрузку медиа на WebSocket порт 80 при блокировке порта 443. Внутреннее шифрование MTProto сохраняется.</string>
+    <string name="settings_inline_media_safe_socks5">Подтверждает медиапоток SOCKS5 только после реальной готовности канала, убирая зависания загрузки вложений.</string>
+    <string name="settings_inline_media_cdn_stripe">Распределяет параллельные потоки скачивания между четырьмя доменами Flowseal CDN против лимита HTTP 429.</string>
+    <string name="settings_inline_media_gateway">Переключает целевой IP-адрес медиаузла DC2 и DC4 в параметре dst личного Cloudflare Worker.</string>
+    <string name="settings_inline_force_mobile">Применяет бережный профиль мобильной сети даже при подключении по Wi-Fi. Полезно при раздаче интернета с телефона.</string>
+    <string name="settings_inline_dial_throttling">Ограничивает число одновременных попыток подключения до двух, защищая слабые роутеры и точки доступа.</string>
+    <string name="settings_inline_socks5_optimistic">Отправляет клиенту ранний ответ об успехе до завершения рукопожатия с воркером, чтобы Telegram не сбрасывал соединение.</string>
+    <string name="settings_inline_qos">Автоматически снижает число сокетов и размер буферов при нагреве смартфона или низком заряде.</string>
+    <string name="settings_inline_wspool">Задаёт число заранее открытых WebSocket-каналов. Режим Авто сам подбирает объём пула под текущую сеть.</string>
+    <string name="settings_inline_nagle">Объединяет мелкие пакеты для стабильной работы в сотовой сети. Отключение снижает задержку, но ухудшает качество при слабом сигнале.</string>
+    <string name="settings_inline_tls_enabled">Шифрованный транспорт TLS по порту 443. При блокировке TLS-рукопожатий можно временно перейти на открытый порт 80.</string>
+    <string name="settings_inline_tls_padding">Добавляет случайное дополнение в TLS ClientHello для защиты от анализа трафика системами DPI.</string>
+    <string name="settings_inline_flowseal_per_dc">Назначает отдельный узел Flowseal CDN для каждого дата-центра и медиа-слота Telegram.</string>
+    <string name="settings_inline_happy_eyeballs">Время ожидания ответа IPv6 перед запуском IPv4. Значение 200 мс исключает зависания при сбоях IPv6.</string>
+    <string name="settings_inline_ip_family">Определяет приоритет IPv4 и IPv6. Режим Только IPv4 надёжнее в сетях, где IPv6 работает нестабильно.</string>
+    <string name="settings_inline_ws_keepalive">Интервал проверочных пингов по WebSocket, чтобы мобильный оператор не разрывал неактивное соединение.</string>
+    <string name="settings_inline_warp_anycast">Ручной IP и порт шлюза Cloudflare Anycast. Оставьте пустым для автоматического выбора маршрута.</string>
+    <string name="settings_inline_wallpaper">Фоновое фото, видео или AGSL-шейдер под прозрачным интерфейсом приложения.</string>
+    <string name="settings_inline_theme_accent">Цветовой акцент контуров, переключателей и свечения по всему приложению.</string>
+    <string name="settings_inline_central_buttons">Выбор векторной формы или загрузка своего SVG для центральной кнопки подключения.</string>
+    <string name="settings_inline_app_icon">Выбор стиля ярлыка приложения на рабочем столе Android.</string>
+    <string name="settings_inline_particles">Стиль, скорость, размер и гиро-параллакс фоновых частиц.</string>
+    <string name="settings_inline_dimensions">Масштаб интерфейса, текста, орбитальных сфер и скругление рамок.</string>
+    <string name="settings_inline_haptic">Профиль тактильной вибрации при нажатиях и глобальное отключение виброотклика.</string>
+    <string name="settings_inline_home_swipe">Позволяет переключаться между MTProto, SOCKS5 и VPN горизонтальным свайпом на главном экране.</string>
+    <string name="settings_inline_worker_swipe">Открывает шторку менеджера воркеров свайпом вниз на главном экране.</string>
+    <string name="settings_inline_autostart">Автоматически поднимает службу прокси после перезагрузки устройства и при открытии приложения.</string>
+    <string name="settings_inline_sleep_timer">Останавливает прокси по истечении выбранного обратного отсчёта.</string>
+    <string name="settings_inline_schedule">Автоматически включает и отключает прокси по заданным часам и дням недели.</string>
+    <string name="settings_inline_doze">Отключает системные ограничения Android на работу сокетов в режиме глубокого сна.</string>
+    <string name="settings_inline_battery_guard">Автоматически отключает службу при падении заряда ниже порога или при системной экономии энергии.</string>
+    <string name="settings_inline_power_saver">Отключает все фоновые анимации и частицы для экономии заряда батареи.</string>
+    <string name="settings_inline_watchdog">Перезапускает выгруженную службу через системный таймер на Android 14 и 15.</string>
+    <string name="settings_inline_cpu_antifreeze">Удерживает лёгкую блокировку сна, чтобы прошивка не замораживала сокеты при выключенном экране.</string>
+    <string name="settings_inline_traffic_pulse">Раз в 75 секунд отправляет минимальный пинг при простое, защищая от сброса мобильного NAT.</string>
+    <string name="settings_inline_oem_autostart">Быстрый переход к настройкам автозапуска и питания оболочек Honor, Xiaomi, Huawei и Oppo.</string>
+    <string name="settings_inline_language">Язык интерфейса и подсказок приложения.</string>
+    <string name="settings_inline_guides">Повторный запуск вводных руководств по прокси, системному VPN и ИИ-ассистенту.</string>
+    <string name="settings_inline_diagnostic_report">Формирует обезличенный технический отчёт с логами и параметрами сети для разбора сбоев.</string>
+    <string name="settings_timer_auto_chip">Авто · %1$d мин</string>
+    <string name="settings_timer_stop_at">Стоп в %1$s</string>
+    <string name="settings_timer_duration_label">Длительность</string>
+    <string name="settings_timer_hours_short">ЧАСЫ</string>
+    <string name="settings_timer_minutes_short">МИНУТЫ</string>
+    <string name="settings_timer_min_short_fmt">%1$dм</string>
+    <string name="settings_timer_hour_short_fmt">%1$dч</string>
+    <string name="settings_inline_worker_manager">Быстрое переключение активного воркера, замер пинга и добавление узлов без перехода на отдельный экран.</string>
+    <string name="settings_worker_ping">Пинг</string>
+    <string name="settings_worker_pinging">Пинг...</string>
+    <string name="settings_worker_add">+ Добавить</string>
+    <string name="settings_worker_domain_hint">example.workers.dev</string>
+    <string name="settings_worker_name_hint">Имя · необязательно</string>
+    <string name="settings_worker_save">Сохранить</string>
+    <string name="settings_worker_none">Не добавлены</string>
+    <string name="settings_worker_delete_confirm">Удалить?</string>
+    <string name="settings_worker_open_full">Деплой Cloudflare и QR</string>
+    <string name="settings_wallpaper_shader_preset_default">Шейдер пресет</string>
+    <string name="settings_wallpaper_video_preset_default">Видео пресет</string>
+    <string name="settings_wallpaper_photo_preset_default">Фото пресет</string>
+    <string name="settings_wallpaper_reset_confirm_short">Точно сбросить?</string>
 </resources>

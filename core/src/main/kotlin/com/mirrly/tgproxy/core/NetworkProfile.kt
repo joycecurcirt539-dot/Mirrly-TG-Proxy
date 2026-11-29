@@ -113,6 +113,7 @@ data class NetworkProfile(
 
     fun withEnvironment(environment: NetworkEnvironment): NetworkProfile {
         val isMob = environment.transport == NetworkTransport.CELLULAR || environment.metered
+        val keepAlive = if (isMob && screenOn && !powerSaveMode) 15 else 60
         return copy(
             validated = environment.validated,
             suspended = environment.suspended,
@@ -124,19 +125,23 @@ data class NetworkProfile(
             wifi = environment.transport == NetworkTransport.WIFI,
             estimatedDownKbps = environment.estimatedDownKbps,
             estimatedUpKbps = environment.estimatedUpKbps,
-            webSocketKeepAliveSeconds = if (isMob) 15 else 60
+            webSocketKeepAliveSeconds = keepAlive
         ).normalized()
     }
 
-    fun withRuntime(screenOn: Boolean, powerSaveMode: Boolean): NetworkProfile = copy(
-        screenOn = screenOn,
-        powerSaveMode = powerSaveMode,
-        powerMode = when {
-            powerSaveMode -> NetworkPowerMode.POWER_SAVE
-            !screenOn -> NetworkPowerMode.SCREEN_OFF
-            else -> NetworkPowerMode.ACTIVE
-        }
-    ).normalized()
+    fun withRuntime(screenOn: Boolean, powerSaveMode: Boolean): NetworkProfile {
+        val keepAlive = if ((isMobile || metered) && screenOn && !powerSaveMode) 15 else 60
+        return copy(
+            screenOn = screenOn,
+            powerSaveMode = powerSaveMode,
+            powerMode = when {
+                powerSaveMode -> NetworkPowerMode.POWER_SAVE
+                !screenOn -> NetworkPowerMode.SCREEN_OFF
+                else -> NetworkPowerMode.ACTIVE
+            },
+            webSocketKeepAliveSeconds = keepAlive
+        ).normalized()
+    }
 
     fun withTransportSli(value: TransportSli): NetworkProfile =
         copy(transportSli = value.normalized()).normalized()

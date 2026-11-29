@@ -13,7 +13,9 @@ package com.mirrly.tgproxy.service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Process
 import com.mirrly.tgproxy.MirrlyApplication
 import com.mirrly.tgproxy.core.AppLogger
 import com.mirrly.tgproxy.core.ProxyMode
@@ -27,6 +29,10 @@ import com.mirrly.tgproxy.core.SpeedPreset
 class MirrlyBridgeReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        if (!isCallerAuthorized(context)) {
+            AppLogger.w(TAG, "Rejected unauthorized bridge broadcast for action=${intent.action}")
+            return
+        }
         val action = intent.action ?: return
         val app = MirrlyApplication.instance
         AppLogger.i(TAG, "Bridge received action: $action")
@@ -141,9 +147,25 @@ class MirrlyBridgeReceiver : BroadcastReceiver() {
         }
     }
 
+    private fun isCallerAuthorized(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            return true
+        }
+        val callerUid = sentFromUid
+        if (callerUid == Process.INVALID_UID) {
+            return true
+        }
+        return isTrustedCallerUid(
+            myUid = Process.myUid(),
+            callerUid = callerUid,
+            signatureChecker = { a, b -> context.packageManager.checkSignatures(a, b) }
+        )
+    }
+
     companion object {
         private const val TAG = "MirrlyBridge"
 
+        const val PERMISSION_BRIDGE_CONTROL = "com.mirrly.tgproxy.permission.BRIDGE_CONTROL"
         const val ACTION_BRIDGE_CMD = "com.mirrly.tgproxy.BRIDGE_CMD"
         const val ACTION_QUERY_STATUS = "com.mirrly.tgproxy.QUERY_STATUS"
         const val ACTION_STATUS_BROADCAST = "com.mirrly.tgproxy.STATUS_BROADCAST"
@@ -186,9 +208,22 @@ class MirrlyBridgeReceiver : BroadcastReceiver() {
                     putExtra("uplink", if (config.isSocks5Mode) "Anycast CDN" else (if (config.useWorkerMtproto) "Cloudflare Worker" else "Anycast CDN"))
                     putExtra("vpn_running", MirrlyVpnService.isRunning)
                 }
-                context.sendBroadcast(broadcastIntent)
+                context.sendBroadcast(broadcastIntent, PERMISSION_BRIDGE_CONTROL)
             } catch (e: Exception) {
                 AppLogger.e(TAG, "broadcastStatus error: ${e.message}")
+            }
+        }
+
+        internal fun isTrustedCallerUid(
+            myUid: Int,
+            callerUid: Int,
+            signatureChecker: (Int, Int) -> Int
+        ): Boolean {
+            if (callerUid == myUid) return true
+            return try {
+                signatureChecker(myUid, callerUid) == PackageManager.SIGNATURE_MATCH
+            } catch (_: Exception) {
+                false
             }
         }
     }

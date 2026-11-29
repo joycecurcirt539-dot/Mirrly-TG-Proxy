@@ -21,7 +21,10 @@ package com.mirrly.tgproxy.ui
 import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -31,7 +34,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,10 +42,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
@@ -61,9 +62,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shape
@@ -82,10 +80,8 @@ import com.mirrly.tgproxy.MirrlyApplication
 import com.mirrly.tgproxy.R
 import com.mirrly.tgproxy.service.AppIconManager
 import com.mirrly.tgproxy.service.AppIconPreset
-import com.mirrly.tgproxy.ui.icon.MirrlyIcon
 import com.mirrly.tgproxy.ui.theme.AmoledBackground
 import com.mirrly.tgproxy.ui.theme.AmoledBorder
-import com.mirrly.tgproxy.ui.theme.LocalCardShape
 import com.mirrly.tgproxy.ui.theme.LocalProtocolColors
 import com.mirrly.tgproxy.ui.theme.MtprotoAccent
 import com.mirrly.tgproxy.ui.theme.TextMuted
@@ -126,21 +122,22 @@ private enum class LauncherPreviewMask(
 }
 
 /**
- * Карточка выбора иконки приложения с живым превью формы лаунчера,
- * предварительным просмотром Android 13+ Monochrome и безопасным переключением
- * `<activity-alias>` через шторку подтверждения (Zero-Popup).
+ * Minimalist app launcher icon & mask preview accordion with Zero-Popup confirmation sheet.
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun SettingsAppIconCard(
     accentColor: Color = MtprotoAccent,
-    onInfoClick: (String) -> Unit
+    expandedInfoKey: String? = null,
+    onToggleInfo: (String) -> Unit = {},
+    onInfoClick: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val prefs = MirrlyApplication.instance.prefsManager
+    val animationsDisabled by prefs.animationsDisabledFlow.collectAsState()
     val savedIconId by prefs.appIconIdFlow.collectAsState()
     val dynamicAccent = LocalProtocolColors.current.primary
     val effectiveAccent = if (accentColor == MtprotoAccent) dynamicAccent else accentColor
-    val cardShape = LocalCardShape.current
 
     val activePreset = remember(savedIconId) {
         AppIconManager.resolveActiveIcon(context, savedIconId)
@@ -163,280 +160,167 @@ fun SettingsAppIconCard(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(cardShape)
-            .background(Color.Transparent)
-            .border(1.dp, AmoledBorder, cardShape)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+    SettingsAccordionRow(
+        title = stringResource(R.string.settings_customization_app_icon_title),
+        isExpanded = isExpanded,
+        onToggleExpand = { isExpanded = !isExpanded },
+        summaryText = if (!isExpanded) stringResource(activePreset.titleRes) else null,
+        summaryColor = if (activePreset == AppIconPreset.DEFAULT) TextMuted else effectiveAccent,
+        accentColor = effectiveAccent,
+        leadingIcon = R.drawable.ic_app_icon_picker,
+        rowKey = "appearance_app_icon",
+        inlineDesc = stringResource(R.string.settings_inline_app_icon),
+        expandedInfoKey = expandedInfoKey,
+        onToggleInfo = onToggleInfo
     ) {
-        // Заголовок карточки-аккордеона
+        // Compact 1-row live preview + mask selector
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f, fill = false)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.Transparent)
-                        .border(1.dp, AmoledBorder, RoundedCornerShape(10.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    MirrlyIcon(
-                        id = R.drawable.ic_app_icon_picker,
-                        contentDescription = null,
-                        tint = effectiveAccent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                Column(modifier = Modifier.weight(1f, fill = false)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.settings_customization_app_icon_title),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextWhite,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clip(CircleShape)
-                                .springPress()
-                                .clickable {
-                                    HapticHelper.performTapClick(context)
-                                    onInfoClick("app_icon_info")
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            MirrlyIcon(
-                                id = R.drawable.ic_info_circle,
-                                contentDescription = null,
-                                tint = TextMuted,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-
-                    if (!isExpanded) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(top = 2.dp)
-                        ) {
-                            AdaptiveIconPreview(
-                                preset = activePreset,
-                                maskShape = previewMask.shape,
-                                monochromeMode = false,
-                                monochromeTint = effectiveAccent,
-                                size = 16.dp
-                            )
-                            Text(
-                                text = "${stringResource(activePreset.titleRes)} · ${stringResource(activePreset.subtitleRes)}",
-                                fontSize = 11.5.sp,
-                                color = if (activePreset == AppIconPreset.DEFAULT) TextMuted else effectiveAccent,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                lineHeight = 14.sp
-                            )
-                        }
-                    }
-                }
-            }
-
-            SettingsCollapseButton(
-                isExpanded = isExpanded,
-                onToggle = { isExpanded = !isExpanded },
-                accentColor = effectiveAccent
+            AdaptiveIconPreview(
+                preset = selectedPreset,
+                maskShape = previewMask.shape,
+                monochromeMode = previewMonochrome,
+                monochromeTint = effectiveAccent,
+                size = 48.dp,
+                borderColor = effectiveAccent.copy(alpha = 0.55f)
             )
-        }
 
-        // Развёрнутый блок выбора и живого превью
-        AnimatedVisibility(
-            visible = isExpanded,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically()
-        ) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.padding(top = 2.dp)
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = stringResource(R.string.settings_customization_app_icon_desc),
-                    fontSize = 12.sp,
-                    color = TextMuted,
-                    lineHeight = 17.sp
+                    text = "$appDisplayLabel · ${stringResource(selectedPreset.titleRes)}",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextWhite,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
 
-                // Живое превью рабочего стола
-                LauncherPreviewStage(
-                    preset = selectedPreset,
-                    appLabel = appDisplayLabel,
-                    mask = previewMask,
-                    monochromeMode = previewMonochrome,
-                    accentColor = effectiveAccent
-                )
-
-                // Панель переключения формы лаунчера и режима Android 13+ Monochrome
+                val maskScrollState = rememberScrollState()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalFadingEdges(startFadeWidth = 14.dp, endFadeWidth = 14.dp)
-                        .horizontalScroll(rememberScrollState()),
+                        .horizontalFadingEdges(maskScrollState)
+                        .horizontalScroll(maskScrollState),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     LauncherPreviewMask.entries.forEach { mask ->
-                        val isMaskSelected = previewMask == mask
-                        FilterChipOutline(
+                        SettingsOptionChip(
                             label = stringResource(mask.labelRes),
-                            selected = isMaskSelected,
+                            selected = previewMask == mask,
                             accentColor = effectiveAccent,
-                            onClick = {
-                                HapticHelper.performSoftTick(context)
-                                previewMask = mask
-                            }
+                            horizontalPadding = 8.dp,
+                            verticalPadding = 5.dp,
+                            fontSize = 11.sp,
+                            onClick = { previewMask = mask }
                         )
                     }
-
-                    FilterChipOutline(
+                    SettingsOptionChip(
                         label = stringResource(R.string.settings_customization_app_icon_monochrome_toggle),
                         selected = previewMonochrome,
                         accentColor = effectiveAccent,
-                        onClick = {
+                        horizontalPadding = 8.dp,
+                        verticalPadding = 5.dp,
+                        fontSize = 11.sp,
+                        onClick = { previewMonochrome = !previewMonochrome }
+                    )
+                }
+            }
+        }
+
+        // Compact 2-column preset tiles
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            AppIconPreset.entries.chunked(2).forEach { pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    pair.forEach { preset ->
+                        val isActive = preset == activePreset
+                        val isSelected = preset == selectedPreset
+                        AppIconCompactTile(
+                            preset = preset,
+                            isActive = isActive,
+                            isSelected = isSelected,
+                            maskShape = previewMask.shape,
+                            monochromeMode = previewMonochrome,
+                            accentColor = effectiveAccent,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                HapticHelper.performTapClick(context)
+                                selectedId = preset.id
+                            }
+                        )
+                    }
+                    if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = hasPendingChange,
+            enter = if (animationsDisabled) EnterTransition.None else expandVertically(
+                tween(200, easing = FastOutSlowInEasing)
+            ) + fadeIn(tween(160)),
+            exit = if (animationsDisabled) ExitTransition.None else shrinkVertically(
+                tween(160, easing = FastOutSlowInEasing)
+            ) + fadeOut(tween(120))
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 36.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .border(1.dp, AmoledBorder, RoundedCornerShape(9.dp))
+                        .springPress(onClick = {
                             HapticHelper.performSoftTick(context)
-                            previewMonochrome = !previewMonochrome
-                        }
+                            selectedId = activePreset.id
+                        })
+                        .padding(vertical = 8.dp, horizontal = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_customization_app_icon_btn_reset),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                // Сетка 2x4 вариантов иконки приложения
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AppIconPreset.entries.chunked(2).forEach { pair ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            pair.forEach { preset ->
-                                val isActive = preset == activePreset
-                                val isSelected = preset == selectedPreset
-                                AppIconGridTile(
-                                    preset = preset,
-                                    isActive = isActive,
-                                    isSelected = isSelected,
-                                    maskShape = previewMask.shape,
-                                    monochromeMode = previewMonochrome,
-                                    accentColor = effectiveAccent,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        HapticHelper.performTapClick(context)
-                                        selectedId = preset.id
-                                    }
-                                )
-                            }
-                            if (pair.size == 1) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
-
-                // Контекстная панель применения при выборе новой иконки
-                AnimatedVisibility(
-                    visible = hasPendingChange,
-                    enter = expandVertically(tween(220)) + fadeIn(tween(200)),
-                    exit = shrinkVertically(tween(180)) + fadeOut(tween(150))
+                Box(
+                    modifier = Modifier
+                        .weight(1.4f)
+                        .heightIn(min = 36.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(effectiveAccent.copy(alpha = 0.14f))
+                        .border(1.dp, effectiveAccent, RoundedCornerShape(9.dp))
+                        .springPress(onClick = {
+                            HapticHelper.performTapClick(context)
+                            showConfirmSheet = true
+                        })
+                        .padding(vertical = 8.dp, horizontal = 8.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .border(1.dp, effectiveAccent.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-                            .background(effectiveAccent.copy(alpha = 0.06f))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.settings_customization_app_icon_pending_notice),
-                            fontSize = 11.5.sp,
-                            color = TextMuted,
-                            lineHeight = 16.sp
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = Color.Transparent,
-                                border = BorderStroke(1.dp, AmoledBorder),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .springPress(onClick = {
-                                        HapticHelper.performSoftTick(context)
-                                        selectedId = activePreset.id
-                                    })
-                            ) {
-                                Box(
-                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.settings_customization_app_icon_btn_reset),
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = TextMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = effectiveAccent.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, effectiveAccent),
-                                modifier = Modifier
-                                    .weight(1.4f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .springPress(onClick = {
-                                        HapticHelper.performTapClick(context)
-                                        showConfirmSheet = true
-                                    })
-                            ) {
-                                Box(
-                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.settings_customization_app_icon_btn_apply),
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = TextWhite,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    Text(
+                        text = stringResource(R.string.settings_customization_app_icon_btn_apply),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = effectiveAccent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -467,167 +351,7 @@ fun SettingsAppIconCard(
 }
 
 @Composable
-private fun LauncherPreviewStage(
-    preset: AppIconPreset,
-    appLabel: String,
-    mask: LauncherPreviewMask,
-    monochromeMode: Boolean,
-    accentColor: Color
-) {
-    val haloColor = if (monochromeMode) accentColor else preset.accentHint
-    val animatedHalo by animateColorAsState(
-        targetValue = haloColor,
-        animationSpec = tween(260),
-        label = "app_icon_halo"
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color.Transparent)
-            .border(1.dp, AmoledBorder, RoundedCornerShape(16.dp))
-            .padding(vertical = 14.dp, horizontal = 12.dp)
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.settings_customization_app_icon_preview_label),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = TextMuted,
-                letterSpacing = 0.5.sp
-            )
-
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center
-            ) {
-                // Фоновое свечение под выбранной иконкой (Zero-Allocation drawWithCache)
-                Box(
-                    modifier = Modifier
-                        .size(width = 160.dp, height = 88.dp)
-                        .drawWithCache {
-                            val haloCenter = Offset(size.width / 2f, size.height / 2f)
-                            val haloRadius = size.minDimension * 0.55f
-                            val haloBrush = Brush.radialGradient(
-                                colors = listOf(
-                                    animatedHalo.copy(alpha = 0.22f),
-                                    animatedHalo.copy(alpha = 0.06f),
-                                    Color.Transparent
-                                ),
-                                center = haloCenter,
-                                radius = haloRadius
-                            )
-                            onDrawBehind {
-                                drawCircle(
-                                    brush = haloBrush,
-                                    radius = haloRadius,
-                                    center = haloCenter
-                                )
-                            }
-                        }
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    GhostLauncherSlot(mask.shape)
-
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        AdaptiveIconPreview(
-                            preset = preset,
-                            maskShape = mask.shape,
-                            monochromeMode = monochromeMode,
-                            monochromeTint = accentColor,
-                            size = 64.dp,
-                            borderColor = animatedHalo.copy(alpha = 0.55f)
-                        )
-                        Text(
-                            text = appLabel,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = TextWhite,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-
-                    GhostLauncherSlot(mask.shape)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun GhostLauncherSlot(maskShape: Shape) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(maskShape)
-                .border(1.dp, AmoledBorder.copy(alpha = 0.45f), maskShape)
-        )
-        Box(
-            modifier = Modifier
-                .width(36.dp)
-                .height(6.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .border(1.dp, AmoledBorder.copy(alpha = 0.35f), RoundedCornerShape(3.dp))
-        )
-    }
-}
-
-@Composable
-private fun FilterChipOutline(
-    label: String,
-    selected: Boolean,
-    accentColor: Color,
-    onClick: () -> Unit
-) {
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) accentColor else AmoledBorder,
-        label = "mask_chip_border"
-    )
-    val textColor by animateColorAsState(
-        targetValue = if (selected) TextWhite else TextMuted,
-        label = "mask_chip_text"
-    )
-
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) accentColor.copy(alpha = 0.14f) else Color.Transparent,
-        border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .springPress(onClick = onClick)
-    ) {
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = textColor,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-        )
-    }
-}
-
-@Composable
-private fun AppIconGridTile(
+private fun AppIconCompactTile(
     preset: AppIconPreset,
     isActive: Boolean,
     isSelected: Boolean,
@@ -644,54 +368,42 @@ private fun AppIconGridTile(
     }
     val borderColor by animateColorAsState(targetValue = targetBorder, label = "icon_tile_border")
 
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (isSelected) accentColor.copy(alpha = 0.10f) else Color.Transparent,
-        border = BorderStroke(1.dp, borderColor),
+    Row(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (isSelected) accentColor.copy(alpha = 0.10f) else Color.Transparent)
+            .border(1.dp, borderColor, RoundedCornerShape(10.dp))
             .springPress(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            AdaptiveIconPreview(
-                preset = preset,
-                maskShape = maskShape,
-                monochromeMode = monochromeMode,
-                monochromeTint = accentColor,
-                size = 40.dp,
-                borderColor = if (isSelected) accentColor.copy(alpha = 0.7f) else AmoledBorder
-            )
+        AdaptiveIconPreview(
+            preset = preset,
+            maskShape = maskShape,
+            monochromeMode = monochromeMode,
+            monochromeTint = accentColor,
+            size = 32.dp,
+            borderColor = if (isSelected) accentColor.copy(alpha = 0.65f) else AmoledBorder
+        )
 
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(preset.titleRes),
+                fontSize = 12.sp,
+                fontWeight = if (isSelected || isActive) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (isSelected || isActive) TextWhite else TextWhite.copy(alpha = 0.85f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (isActive || isSelected) {
                 Text(
-                    text = stringResource(preset.titleRes),
-                    fontSize = 12.5.sp,
-                    fontWeight = if (isSelected || isActive) FontWeight.Bold else FontWeight.SemiBold,
-                    color = TextWhite,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = when {
-                        isActive -> stringResource(R.string.settings_customization_app_icon_state_active)
-                        isSelected -> stringResource(R.string.settings_customization_app_icon_state_selected)
-                        else -> stringResource(preset.subtitleRes)
-                    },
-                    fontSize = 10.5.sp,
-                    color = when {
-                        isActive -> accentColor
-                        isSelected -> TextWhite.copy(alpha = 0.80f)
-                        else -> TextMuted
-                    },
+                    text = stringResource(
+                        if (isActive) R.string.settings_customization_app_icon_state_active
+                        else R.string.settings_customization_app_icon_state_selected
+                    ),
+                    fontSize = 10.sp,
+                    color = if (isActive) accentColor else TextMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -701,8 +413,7 @@ private fun AppIconGridTile(
 }
 
 /**
- * Рендерит точную модель Adaptive Icon (`108dp` -> видимые `72dp`, коэффициент `1.44x`)
- * либо монохромный предпросмотр Material You Android 13+ без использования InsetDrawable.
+ * Renders the Adaptive Icon preview (`108dp` -> `72dp`, factor `1.44x`) or Android 13+ monochrome tint.
  */
 @Composable
 fun AdaptiveIconPreview(

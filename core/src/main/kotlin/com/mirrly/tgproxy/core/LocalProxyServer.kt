@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -169,8 +170,9 @@ class LocalProxyServer(val config: ProxyConfig = ProxyConfig()) {
                 val mode = activeProbeMode()
                 val sli = lastSliSnapshot
                 val now = System.currentTimeMillis()
-                // In Worker modes, avoid extra Worker HTTP requests when real Telegram traffic is actively flowing
-                if ((mode == 2 || mode == 3) &&
+                // Avoid extra probe connections across all native MTProto/SOCKS5 modes
+                // when real Telegram traffic is actively flowing without WS/429 errors.
+                if (mode in 0..3 &&
                     sli?.hasFreshLiveTraffic(now) == true &&
                     sli.deltaWsErrors == 0L &&
                     sli.delta429Hits == 0L &&
@@ -209,11 +211,16 @@ class LocalProxyServer(val config: ProxyConfig = ProxyConfig()) {
         },
         onSnapshotUpdated = { snapshot ->
             if (snapshot.smoothedPingMs > 0) {
-                val nextSli = effectiveNetworkProfile.transportSli.copy(
-                    smoothedRttMs = snapshot.smoothedPingMs,
-                    jitterMs = snapshot.jitterMs
-                )
-                updateTransportSli(nextSli)
+                val prevSli = effectiveNetworkProfile.transportSli
+                val rttDelta = kotlin.math.abs(snapshot.smoothedPingMs - prevSli.smoothedRttMs)
+                val jitterDelta = kotlin.math.abs(snapshot.jitterMs - prevSli.jitterMs)
+                if (prevSli.smoothedRttMs <= 0L || rttDelta >= 15L || jitterDelta >= 10L) {
+                    val nextSli = prevSli.copy(
+                        smoothedRttMs = snapshot.smoothedPingMs,
+                        jitterMs = snapshot.jitterMs
+                    )
+                    updateTransportSli(nextSli)
+                }
             }
         }
     )
@@ -403,6 +410,11 @@ class LocalProxyServer(val config: ProxyConfig = ProxyConfig()) {
         NativeProxy.setTlsRecordPaddingEnabled(config.isTlsRecordPaddingEnabled)
         NativeProxy.setTlsClientHelloSplitEnabled(config.isTlsClientHelloSplitEnabled)
         NativeProxy.setFlowsealPerDcEnabled(config.isFlowsealPerDcEnabled)
+        NativeProxy.setTlsSplitAllDomainsEnabled(config.isTlsSplitAllDomainsEnabled)
+        NativeProxy.setWsHttpFallbackEnabled(config.isWsHttpFallbackEnabled)
+        NativeProxy.setMediaGatewayMode(config.mediaGatewayMode)
+        NativeProxy.setSocks5SafeMediaHandshakeEnabled(config.isSocks5SafeMediaHandshakeEnabled)
+        NativeProxy.setMediaCdnStripeEnabled(config.isMediaCdnStripeEnabled)
         NativeProxy.setDialThrottlingEnabled(config.isDialThrottlingEnabled)
 
         if (isVpnServer) {
@@ -514,6 +526,11 @@ class LocalProxyServer(val config: ProxyConfig = ProxyConfig()) {
 
         speedJob = scope.launch {
             while (isActive && isRunning) {
+                if (!effectiveNetworkProfile.screenOn) {
+                    // Suspend polling completely while screen is off to avoid 1 Hz JNA/JSON wakeups.
+                    screenStateFlow.first { it }
+                    continue
+                }
                 if (isNativeRunning) {
                     try {
                         val nativeStats = NativeProxy.getStats()
@@ -893,6 +910,60 @@ class LocalProxyServer(val config: ProxyConfig = ProxyConfig()) {
         }
     }
 
+    fun applyTlsSplitAllDomainsEnabled(enabled: Boolean) {
+        config.isTlsSplitAllDomainsEnabled = enabled
+        AppLogger.i("LocalProxyServer", "Смена режима Media Rescue TLS Split All Domains → $enabled")
+        try {
+            NativeProxy.setTlsSplitAllDomainsEnabled(enabled)
+        } catch (t: Throwable) {
+            AppLogger.w("LocalProxyServer", "NativeProxy.setTlsSplitAllDomainsEnabled($enabled) не удался: ${t.message}")
+        }
+    }
+
+    fun applyWsHttpFallbackEnabled(enabled: Boolean) {
+        config.isWsHttpFallbackEnabled = enabled
+        AppLogger.i("LocalProxyServer", "Смена режима Media Rescue WS HTTP Fallback → $enabled")
+        try {
+            NativeProxy.setWsHttpFallbackEnabled(enabled)
+        } catch (t: Throwable) {
+            AppLogger.w("LocalProxyServer", "NativeProxy.setWsHttpFallbackEnabled($enabled) не удался: ${t.message}")
+        }
+    }
+
+    fun applyMediaGatewayMode(mode: Int) {
+        val clamped = if (mode in 0..2) mode else 0
+        config.mediaGatewayMode = clamped
+        AppLogger.i("LocalProxyServer", "Смена режима Media Rescue Worker Gateway → $clamped")
+        try {
+            NativeProxy.setMediaGatewayMode(clamped)
+            if (isNativeRunning) {
+                NativeProxy.warmupWsPool()
+            }
+        } catch (t: Throwable) {
+            AppLogger.w("LocalProxyServer", "NativeProxy.setMediaGatewayMode($clamped) не удался: ${t.message}")
+        }
+    }
+
+    fun applySocks5SafeMediaHandshakeEnabled(enabled: Boolean) {
+        config.isSocks5SafeMediaHandshakeEnabled = enabled
+        AppLogger.i("LocalProxyServer", "Смена режима Media Rescue SOCKS5 Safe Media Handshake → $enabled")
+        try {
+            NativeProxy.setSocks5SafeMediaHandshakeEnabled(enabled)
+        } catch (t: Throwable) {
+            AppLogger.w("LocalProxyServer", "NativeProxy.setSocks5SafeMediaHandshakeEnabled($enabled) не удался: ${t.message}")
+        }
+    }
+
+    fun applyMediaCdnStripeEnabled(enabled: Boolean) {
+        config.isMediaCdnStripeEnabled = enabled
+        AppLogger.i("LocalProxyServer", "Смена режима Media Rescue Flowseal CDN Stripe → $enabled")
+        try {
+            NativeProxy.setMediaCdnStripeEnabled(enabled)
+        } catch (t: Throwable) {
+            AppLogger.w("LocalProxyServer", "NativeProxy.setMediaCdnStripeEnabled($enabled) не удался: ${t.message}")
+        }
+    }
+
     fun applyTlsEnabled(enabled: Boolean) {
         config.isTlsEnabled = enabled
         AppLogger.i("LocalProxyServer", "Смена режима TLS → $enabled")
@@ -989,11 +1060,16 @@ class LocalProxyServer(val config: ProxyConfig = ProxyConfig()) {
         }
     }
 
+    private val screenStateFlow = MutableStateFlow(true)
+
     /**
      * Эффективный профиль сетевого окружения.
      */
     var effectiveNetworkProfile: NetworkProfile = NetworkProfile()
-        private set
+        private set(value) {
+            field = value
+            screenStateFlow.value = value.screenOn
+        }
 
     fun updateNetworkEnvironment(
         environment: NetworkEnvironment = NetworkEnvironment(),
@@ -1020,6 +1096,7 @@ class LocalProxyServer(val config: ProxyConfig = ProxyConfig()) {
     }
 
     fun updateScreenPowerMode(screenOn: Boolean, powerSaveMode: Boolean) {
+        val wasScreenOff = !effectiveNetworkProfile.screenOn
         effectiveNetworkProfile = effectiveNetworkProfile.withRuntime(screenOn, powerSaveMode)
         pingEngine.isScreenOn = screenOn
         adaptiveHeartbeatEngine.isScreenOn = screenOn
@@ -1029,7 +1106,7 @@ class LocalProxyServer(val config: ProxyConfig = ProxyConfig()) {
             } catch (t: Throwable) {
                 AppLogger.w("LocalProxyServer", "Failed to update native network profile: ${t.message}")
             }
-            if (screenOn) {
+            if (wasScreenOff && screenOn) {
                 try {
                     NativeProxy.onScreenWakeup()
                 } catch (t: Throwable) {

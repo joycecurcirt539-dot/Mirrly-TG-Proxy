@@ -77,6 +77,7 @@ import com.mirrly.tgproxy.ui.theme.LocalProtocolColors
 import com.mirrly.tgproxy.ui.theme.TextMuted
 import com.mirrly.tgproxy.ui.theme.TextWhite
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -137,6 +138,7 @@ fun SnakeGameScreen(
     var highScore by remember { mutableIntStateOf(0) }
     var generation by remember { mutableIntStateOf(controller.getState().generation) }
     var isDead by remember { mutableStateOf(false) }
+    var isEvolving by remember { mutableStateOf(false) }
 
     // Game state & 120 FPS continuous interpolation atomic frame
     var gameState by remember { mutableStateOf(controller.getState()) }
@@ -154,6 +156,29 @@ fun SnakeGameScreen(
         )
     }
     var stepAccumulatorNanos by remember { mutableLongStateOf(0L) }
+
+    fun applyResetState(refreshed: SnakeGameState) {
+        inputQueue.clear()
+        renderFrame = SnakeRenderFrame(
+            prevBody = refreshed.bodyCoords,
+            currBody = refreshed.bodyCoords,
+            moveProgress = 1f,
+            heading = SnakeDir.RIGHT,
+            foodX = refreshed.foodX,
+            foodY = refreshed.foodY
+        )
+        gameState = refreshed
+        score = refreshed.score
+        generation = refreshed.generation
+        stepAccumulatorNanos = 0L
+    }
+
+    fun dismissAndResetImmediate() {
+        isDead = false
+        if (!isEvolving) {
+            applyResetState(controller.evolveAndReset(evolve = false))
+        }
+    }
 
     // Audio & Haptic
     var soundEnabled by remember { mutableStateOf(true) }
@@ -418,8 +443,7 @@ fun SnakeGameScreen(
                                     isAiMode = !isAiMode
                                     acousticEngine.playTurn()
                                     if (isDead) {
-                                        controller.reset()
-                                        isDead = false
+                                        dismissAndResetImmediate()
                                     }
                                 },
                             contentAlignment = Alignment.Center
@@ -470,8 +494,8 @@ fun SnakeGameScreen(
                 val cachedSegCoords = remember { FloatArray(600) }
 
                 // The 120 FPS Continuous Render & Simulation Loop (Suspended when app is backgrounded/minimized)
-                LaunchedEffect(isDead, isAiMode, selectedSpeed, wallsKill, isAppResumed) {
-                    if (!isAppResumed) return@LaunchedEffect
+                LaunchedEffect(isDead, isEvolving, isAiMode, selectedSpeed, wallsKill, isAppResumed) {
+                    if (!isAppResumed || isEvolving) return@LaunchedEffect
                     var previousNanos = System.nanoTime()
                     var particleTick = 0
 
@@ -1207,23 +1231,7 @@ fun SnakeGameScreen(
         if (isDead) {
             MirrlyModalBottomSheet(
                 onDismissRequest = {
-                    scope.launch(Dispatchers.Default) {
-                        controller.reset()
-                        val refreshed = controller.getState()
-                        withContext(Dispatchers.Main) {
-                            renderFrame = SnakeRenderFrame(
-                                prevBody = refreshed.bodyCoords,
-                                currBody = refreshed.bodyCoords,
-                                moveProgress = 1f,
-                                heading = SnakeDir.RIGHT,
-                                foodX = refreshed.foodX,
-                                foodY = refreshed.foodY
-                            )
-                            gameState = refreshed
-                            stepAccumulatorNanos = 0L
-                            isDead = false
-                        }
-                    }
+                    dismissAndResetImmediate()
                 },
                 containerColor = AmoledBackground.copy(alpha = 0.94f),
                 scrimColor = Color.Black.copy(alpha = 0.55f)
@@ -1243,23 +1251,7 @@ fun SnakeGameScreen(
                             stringResource(R.string.snake_game_over_desc, score)
                         },
                         onClose = {
-                            scope.launch(Dispatchers.Default) {
-                                controller.reset()
-                                val refreshed = controller.getState()
-                                withContext(Dispatchers.Main) {
-                                    renderFrame = SnakeRenderFrame(
-                                        prevBody = refreshed.bodyCoords,
-                                        currBody = refreshed.bodyCoords,
-                                        moveProgress = 1f,
-                                        heading = SnakeDir.RIGHT,
-                                        foodX = refreshed.foodX,
-                                        foodY = refreshed.foodY
-                                    )
-                                    gameState = refreshed
-                                    stepAccumulatorNanos = 0L
-                                    isDead = false
-                                }
-                            }
+                            dismissAndResetImmediate()
                         }
                     )
 
@@ -1325,32 +1317,27 @@ fun SnakeGameScreen(
                             .clip(RoundedCornerShape(14.dp))
                             .border(BorderStroke(1.dp, accentColor), RoundedCornerShape(14.dp))
                             .background(accentColor.copy(alpha = 0.12f))
-                            .clickable {
+                            .clickable(enabled = !isEvolving) {
+                                acousticEngine.playTurn()
+                                if (!isAiMode) {
+                                    dismissAndResetImmediate()
+                                    return@clickable
+                                }
+                                if (isEvolving) return@clickable
+                                isEvolving = true
                                 scope.launch(Dispatchers.Default) {
-                                    if (isAiMode) {
-                                        controller.trainGeneration()
-                                        val st = controller.getState()
+                                    try {
+                                        val refreshed = controller.evolveAndReset(evolve = true)
                                         withContext(Dispatchers.Main) {
-                                            generation = st.generation
+                                            applyResetState(refreshed)
+                                        }
+                                    } finally {
+                                        withContext(NonCancellable + Dispatchers.Main) {
+                                            isEvolving = false
+                                            isDead = false
                                         }
                                     }
-                                    controller.reset()
-                                    val refreshed = controller.getState()
-                                    withContext(Dispatchers.Main) {
-                                        renderFrame = SnakeRenderFrame(
-                                            prevBody = refreshed.bodyCoords,
-                                            currBody = refreshed.bodyCoords,
-                                            moveProgress = 1f,
-                                            heading = SnakeDir.RIGHT,
-                                            foodX = refreshed.foodX,
-                                            foodY = refreshed.foodY
-                                        )
-                                        gameState = refreshed
-                                        stepAccumulatorNanos = 0L
-                                        isDead = false
-                                    }
                                 }
-                                acousticEngine.playTurn()
                             }
                             .padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center

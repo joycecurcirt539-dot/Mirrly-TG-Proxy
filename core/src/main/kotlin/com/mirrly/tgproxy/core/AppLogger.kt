@@ -182,17 +182,39 @@ object AppLogger {
         return logQueue.toList()
     }
 
+    private val OAUTH_QUERY_SECRET_REGEX = Regex(
+        """([?&#])(code|state|code_verifier|access_token|refresh_token|id_token|client_secret)=([^&#\s)]+)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val BEARER_TOKEN_REGEX = Regex(
+        """(?i)\b(authorization:\s*bearer|bearer)\s+[A-Za-z0-9._~+/-]+=*"""
+    )
+
+    fun sanitizeLogMessage(message: String): String {
+        if (!message.contains('=') && !message.contains("bearer", ignoreCase = true)) {
+            return message
+        }
+        var sanitized = OAUTH_QUERY_SECRET_REGEX.replace(message) { mr ->
+            "${mr.groupValues[1]}${mr.groupValues[2]}=[REDACTED]"
+        }
+        sanitized = BEARER_TOKEN_REGEX.replace(sanitized) { mr ->
+            "${mr.groupValues[1]} [REDACTED]"
+        }
+        return sanitized
+    }
+
     @Synchronized
     fun log(level: LogLevel, tag: String, message: String) {
         if (!isLoggingEnabled) return
         if (level !in enabledLevels) return
         val cleanTag = tag.trim().ifEmpty { "System" }
         if (isTagDisabled(cleanTag)) return
-        if (HumanLogTranslator.shouldIgnoreLogcatLine(cleanTag, message)) return
+        val safeMessage = sanitizeLogMessage(message)
+        if (HumanLogTranslator.shouldIgnoreLogcatLine(cleanTag, safeMessage)) return
 
         dynamicKnownTags.add(cleanTag)
 
-        val entry = LogEntry(level = level, tag = cleanTag, rawMessage = message)
+        val entry = LogEntry(level = level, tag = cleanTag, rawMessage = safeMessage)
         logQueue.addLast(entry)
         if (logQueue.size > MAX_LOGS) {
             logQueue.removeFirst()

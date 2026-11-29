@@ -584,9 +584,65 @@ function error(message, status) {
   return new Response(message, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } });
 }
 
+const UTF8_ENCODER = new TextEncoder();
+
+function timingSafeEqualString(a, b) {
+  const bytesA = UTF8_ENCODER.encode(String(a));
+  const bytesB = UTF8_ENCODER.encode(String(b));
+  const maxLen = Math.max(bytesA.length, bytesB.length);
+  let diff = bytesA.length ^ bytesB.length;
+  for (let i = 0; i < maxLen; i++) {
+    const ba = i < bytesA.length ? bytesA[i] : 0;
+    const bb = i < bytesB.length ? bytesB[i] : 0;
+    diff |= ba ^ bb;
+  }
+  return diff === 0;
+}
+
+function extractAuthToken(request, url) {
+  const headerToken = request.headers.get('X-Mirrly-Token');
+  if (headerToken && headerToken.trim().length > 0) {
+    return headerToken.trim();
+  }
+  const authHeader = request.headers.get('Authorization');
+  if (authHeader) {
+    const match = /^\s*Bearer\s+(.+?)\s*$/i.exec(authHeader);
+    if (match && match[1]) {
+      return match[1];
+    }
+  }
+  const queryToken = url.searchParams.get('token');
+  if (queryToken && queryToken.trim().length > 0) {
+    return queryToken.trim();
+  }
+  return '';
+}
+
+function getConfiguredAuthToken(env) {
+  return typeof env?.AUTH_TOKEN === 'string' ? env.AUTH_TOKEN.trim() : '';
+}
+
+function isAuthorizedRequest(request, env, url) {
+  const expectedToken = getConfiguredAuthToken(env);
+  if (!expectedToken) return true;
+  const providedToken = extractAuthToken(request, url);
+  if (!providedToken) return false;
+  return timingSafeEqualString(expectedToken, providedToken);
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+
+    if (!isAuthorizedRequest(request, env, url)) {
+      return new Response(JSON.stringify({ ok: false, error: 'Unauthorized' }), {
+        status: 401,
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store'
+        }
+      });
+    }
 
     // Diagnostics / Port Probe endpoint for testing port latency & filtering
     if (url.pathname === '/probe' || url.pathname === '/diag/port-probe') {
@@ -641,6 +697,7 @@ export default {
           status: "online",
           service: "Mirrly TG Proxy Dedicated Worker",
           security: "Protected Telegram Relay (Allowlist Enforced)",
+          auth_required: Boolean(getConfiguredAuthToken(env)),
           compatible: ["Telegram MTProto", "Telegram SOCKS5", "Telegram VoIP Calls"],
           supported_ports: Array.from(TG_PORTS),
           version: "1.2.0",

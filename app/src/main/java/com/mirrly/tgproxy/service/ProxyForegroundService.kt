@@ -603,10 +603,11 @@ class ProxyForegroundService : Service() {
     }
 
     private fun startLivenessWatchdog() {
+        if (!isScreenOn) return
         livenessWatchdogJob?.cancel()
         consecutiveLivenessFailures = 0
         livenessWatchdogJob = serviceScope.launch {
-            while (isActive) {
+            while (isActive && isScreenOn) {
                 delay(20_000L)
                 val app = MirrlyApplication.instance
                 val server = app.proxyServer
@@ -966,7 +967,8 @@ class ProxyForegroundService : Service() {
                             powerSaveMode = isPowerSaveMode
                         )
                         stopNotificationUpdates()
-                        AppLogger.d(TAG, "Screen off: pausing background notification updates")
+                        stopLivenessWatchdog()
+                        AppLogger.d(TAG, "Screen off: pausing background notification updates and liveness watchdog")
                     }
                     Intent.ACTION_SCREEN_ON -> {
                         isScreenOn = true
@@ -974,7 +976,8 @@ class ProxyForegroundService : Service() {
                             screenOn = true,
                             powerSaveMode = isPowerSaveMode
                         )
-                        AppLogger.d(TAG, "Screen on: resuming notification updates")
+                        AppLogger.d(TAG, "Screen on: resuming notification updates and liveness watchdog")
+                        startLivenessWatchdog()
                         updateNotificationImmediately()
                         startNotificationUpdates()
                     }

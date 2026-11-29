@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,9 +20,21 @@ function embedded(path, before, after) {
   update(path, content.slice(0, start + before.length) + source + content.slice(end));
 }
 
+function updatePinnedHash(batPath, marker, sha256Hex) {
+  const file = resolve(root, batPath);
+  const content = readFileSync(file, 'utf8');
+  const regex = new RegExp(`(${marker})[0-9A-Fa-f]{0,64}(")`);
+  if (!regex.test(content)) throw new Error(`Hash marker missing in ${batPath}`);
+  update(batPath, content.replace(regex, `$1${sha256Hex}$2`));
+}
+
 update('app/src/main/assets/worker.js', source + '\n');
 update('docs/cloudflare_worker.js', source + '\n');
 embedded('tools/deploy-worker/deploy.ps1', "$WorkerJsCode = @'\n", "\n'@");
 embedded('tools/deploy-worker/deploy.sh', "cat << 'EOF' > \"$TEMP_DIR/worker.js\"\n", '\nEOF');
 embedded('core/src/main/kotlin/com/mirrly/tgproxy/core/TgConstants.kt',
   'const val CLOUDFLARE_WORKER_JS_CODE = """', '"""');
+
+const deployPs1Bytes = readFileSync(resolve(root, 'tools/deploy-worker/deploy.ps1'));
+const deployPs1Sha256 = createHash('sha256').update(deployPs1Bytes).digest('hex').toUpperCase();
+updatePinnedHash('tools/deploy-worker/deploy.bat', 'set "EXPECTED_DEPLOY_PS1_SHA256=', deployPs1Sha256);

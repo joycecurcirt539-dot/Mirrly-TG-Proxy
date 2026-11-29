@@ -78,4 +78,20 @@ class DiagnosticReportGeneratorTest {
         assertTrue(sanitized.contains("127.0.0.1"))
         assertTrue(sanitized.contains("162.159.192.1"))
     }
+
+    @Test
+    fun testSanitizeTextRedactsOAuthCallbackParametersWhileKeepingStatusCodes() {
+        val logLine = "Returned from Cloudflare OAuth flow: https://oauth.mirrly.dev/cb?code=cf_auth_secret_999&state=st_abc123&code_verifier=cv_xyz Header Authorization: Bearer eyJhbGciOi.secret.sig (code=-1, state=FAILED)"
+        val sanitized = DiagnosticReportGenerator.sanitizeText(logLine)
+
+        assertFalse(sanitized.contains("cf_auth_secret_999"))
+        assertFalse(sanitized.contains("st_abc123"))
+        assertFalse(sanitized.contains("cv_xyz"))
+        assertFalse(sanitized.contains("eyJhbGciOi.secret.sig"))
+        assertTrue(sanitized.contains("code=[REDACTED]"))
+        assertTrue(sanitized.contains("state=[REDACTED]"))
+        assertTrue(sanitized.contains("code_verifier=[REDACTED]"))
+        assertTrue(sanitized.contains("code=-1"))
+        assertTrue(sanitized.contains("state=FAILED"))
+    }
 }

@@ -86,6 +86,11 @@ data class ProxyConfig(
     var isTlsRecordPaddingEnabled: Boolean = true,
     var isTlsClientHelloSplitEnabled: Boolean = true,
     var isFlowsealPerDcEnabled: Boolean = false,
+    var isTlsSplitAllDomainsEnabled: Boolean = false,
+    var isWsHttpFallbackEnabled: Boolean = false,
+    var mediaGatewayMode: Int = 0,
+    var isSocks5SafeMediaHandshakeEnabled: Boolean = false,
+    var isMediaCdnStripeEnabled: Boolean = false,
     var mtprotoStandbyPerActiveSlotValue: Int = 2,
     var isDcAuto: Boolean = true,
     var autostartOnBoot: Boolean = false,
@@ -652,6 +657,9 @@ data class ProxyConfig(
         const val DEFAULT_FAKETLS_DOMAIN_HEX = "7777772e676f6f676c652e636f6d"
         const val SOCKS5_UPLINK_WORKER = 0
         const val SOCKS5_UPLINK_FLOWSEAL = 1
+        const val MEDIA_GATEWAY_DEFAULT = 0
+        const val MEDIA_GATEWAY_FLOWSEAL_220 = 1
+        const val MEDIA_GATEWAY_PASSTHROUGH = 2
         const val DEFAULT_CF_PEER_KEY = "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="
         const val DEFAULT_QUIC_I1 = "<b 0xc000000001><rc 8><rc 8><b 0x00><r 128>"
 

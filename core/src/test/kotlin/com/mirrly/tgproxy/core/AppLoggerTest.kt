@@ -114,4 +114,25 @@ class AppLoggerTest {
         assertTrue(filter.shouldAccept("line-3"))
         assertTrue(filter.shouldAccept("line-1"))
     }
+
+    @Test
+    fun `oauth query secrets and bearer tokens are redacted while error codes remain intact`() {
+        AppLogger.i(
+            "MainActivity",
+            "Returned from Cloudflare OAuth flow (mirrly://oauth?code=secret_auth_123&state=csrf_xyz&scope=workers)"
+        )
+        AppLogger.e("MirrlyVPN", "Native engine failure (code=-1, state=FAILED)")
+
+        val logs = AppLogger.getLogs()
+        assertEquals(2, logs.size)
+
+        val oauthLog = logs[0].rawMessage
+        assertFalse(oauthLog.contains("secret_auth_123"), "OAuth code must be redacted")
+        assertFalse(oauthLog.contains("csrf_xyz"), "OAuth state must be redacted")
+        assertTrue(oauthLog.contains("?code=[REDACTED]&state=[REDACTED]&scope=workers"))
+
+        val vpnLog = logs[1].rawMessage
+        assertTrue(vpnLog.contains("code=-1"), "Non-URL numeric diagnostic code must stay intact")
+        assertTrue(vpnLog.contains("state=FAILED"), "Non-URL state label must stay intact")
+    }
 }

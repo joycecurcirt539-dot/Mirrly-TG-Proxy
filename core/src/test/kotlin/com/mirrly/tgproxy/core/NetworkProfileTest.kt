@@ -46,6 +46,10 @@ class NetworkProfileTest {
         assertEquals(sample.estimatedUpKbps, updated.estimatedUpKbps)
         assertEquals(sample.transportSli, updated.transportSli)
         assertEquals(NetworkPowerMode.POWER_SAVE, updated.powerMode)
+        assertEquals(60, updated.webSocketKeepAliveSeconds)
+
+        val active = updated.withRuntime(screenOn = true, powerSaveMode = false)
+        assertEquals(15, active.webSocketKeepAliveSeconds)
     }
 
     @Test

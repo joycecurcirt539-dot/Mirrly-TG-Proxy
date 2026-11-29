@@ -380,4 +380,21 @@ class WarpProfileParserTest {
         assertEquals("11, 22, 33", successJson.profile.clientId)
         assertEquals("11, 22, 33", successJson.profile.reserved)
     }
+
+    @Test
+    fun testYamlWithoutPrivateKeyIsRejectedInsteadOfUsingHardcodedKey() {
+        val yamlMissingKey = """
+            warp-common:
+              public-key: $testPeerKey
+              ip: 172.16.0.2
+            proxies:
+              - name: WARP
+                type: wireguard
+                server: 162.159.192.1
+                port: 500
+        """.trimIndent()
+
+        val result = WarpProfileParser.parse(yamlMissingKey)
+        assertTrue(result is WarpImportResult.Error, "YAML without private-key must be rejected")
+    }
 }

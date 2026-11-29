@@ -3,6 +3,7 @@ package com.mirrly.tgproxy.ui.theme
 import android.app.Activity
 import com.mirrly.tgproxy.util.findActivity
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -533,6 +534,49 @@ fun Modifier.fourWayFadingEdges(
                 }
             }
         }
+}
+
+/**
+ * Scroll-state-aware vertical fading edges: dissolves scrolling items only toward
+ * directions that actually have overflow content (`canScrollBackward` / `canScrollForward`).
+ */
+fun Modifier.fadingEdges(
+    scrollState: ScrollState,
+    maxTopFadeHeight: Dp = 24.dp,
+    maxBottomFadeHeight: Dp = 44.dp
+): Modifier = composed {
+    val topFade by animateDpAsState(
+        targetValue = if (scrollState.canScrollBackward) maxTopFadeHeight else 0.dp,
+        animationSpec = tween(durationMillis = 160),
+        label = "vScrollTopFade"
+    )
+    val bottomFade by animateDpAsState(
+        targetValue = if (scrollState.canScrollForward) maxBottomFadeHeight else 0.dp,
+        animationSpec = tween(durationMillis = 160),
+        label = "vScrollBottomFade"
+    )
+    this.fadingEdges(topFadeHeight = topFade, bottomFadeHeight = bottomFade)
+}
+
+/**
+ * Scroll-state-aware horizontal fading edges for chips, presets, and swatches strips.
+ */
+fun Modifier.horizontalFadingEdges(
+    scrollState: ScrollState,
+    maxStartFadeWidth: Dp = 14.dp,
+    maxEndFadeWidth: Dp = 20.dp
+): Modifier = composed {
+    val startFade by animateDpAsState(
+        targetValue = if (scrollState.canScrollBackward) maxStartFadeWidth else 0.dp,
+        animationSpec = tween(durationMillis = 160),
+        label = "hScrollStartFade"
+    )
+    val endFade by animateDpAsState(
+        targetValue = if (scrollState.canScrollForward) maxEndFadeWidth else 0.dp,
+        animationSpec = tween(durationMillis = 160),
+        label = "hScrollEndFade"
+    )
+    this.horizontalFadingEdges(startFadeWidth = startFade, endFadeWidth = endFade)
 }
 
 /**

@@ -58,9 +58,21 @@ interface ProxyLibrary : Library {
     fun SetFlowsealDcDomainsJson(json: String): Int
     fun ClearFlowsealDcDomains()
     fun GetFlowsealDcConfigJson(): Pointer?
-    fun SetSecret(secret: String)
+    fun SetTlsSplitAllDomainsEnabled(enabled: Int)
+    fun IsTlsSplitAllDomainsEnabled(): Int
+    fun SetWsHttpFallbackEnabled(enabled: Int)
+    fun IsWsHttpFallbackEnabled(): Int
+    fun SetMediaGatewayMode(mode: Int)
+    fun GetMediaGatewayMode(): Int
+    fun SetSocks5SafeMediaHandshakeEnabled(enabled: Int)
+    fun IsSocks5SafeMediaHandshakeEnabled(): Int
+    fun SetMediaCdnStripeEnabled(enabled: Int)
+    fun IsMediaCdnStripeEnabled(): Int
+    fun SetSecret(secret: String): Int
     fun SetSocks5Auth(username: String, password: String)
     fun GetSecretWithPrefix(): Pointer?
+    fun SetTlsFingerprintProfile(profile: String): Int
+    fun GetTlsFingerprintProfile(): Pointer?
     fun GetStats(): Pointer?
     fun FreeString(p: Pointer)
     fun SetIpv6OnlyNetwork(isIpv6Only: Int)
@@ -78,6 +90,7 @@ interface ProxyLibrary : Library {
     fun IsDialThrottlingEnabled(): Int
     fun WarmupWsPool()
     fun OnScreenWakeup()
+    fun SetScreenState(screenOn: Int, powerSaveMode: Int)
     fun GetUsefulRxSliJson(): Pointer?
     fun GetDialBudgetStatsJson(): Pointer?
     fun GetDomainBalancerStatusJson(): Pointer?
@@ -629,12 +642,17 @@ object NativeProxy {
         }
     }
 
-    fun setSecret(secret: String) {
-        if (!isStarted) return
-        try {
-            ProxyLibrary.INSTANCE.SetSecret(secret)
+    fun setSecret(secret: String): Boolean {
+        if (!isStarted) return false
+        return try {
+            val res = ProxyLibrary.INSTANCE.SetSecret(secret)
+            if (res != 0) {
+                AppLogger.w("NativeProxy", "SetSecret rejected secret (code=$res)")
+            }
+            res == 0
         } catch (t: Throwable) {
             AppLogger.e("NativeProxy", "Сбой вызова FFI [setSecret]: ${t.message}", t)
+            false
         }
     }
 
@@ -1174,6 +1192,44 @@ object NativeProxy {
         }
     }
 
+    fun setTlsFingerprintProfile(profile: String): Boolean {
+        return try {
+            val res = ProxyLibrary.INSTANCE.SetTlsFingerprintProfile(profile)
+            if (res != 0) {
+                AppLogger.w("NativeProxy", "SetTlsFingerprintProfile rejected '$profile' (code=$res)")
+            }
+            res == 0
+        } catch (t: Throwable) {
+            AppLogger.e("NativeProxy", "FFI call failed [SetTlsFingerprintProfile]: ${t.message}", t)
+            false
+        }
+    }
+
+    fun getTlsFingerprintProfile(): String? {
+        return try {
+            val ptr = ProxyLibrary.INSTANCE.GetTlsFingerprintProfile() ?: return null
+            try {
+                ptr.getString(0, "UTF-8")
+            } finally {
+                ProxyLibrary.INSTANCE.FreeString(ptr)
+            }
+        } catch (t: Throwable) {
+            AppLogger.e("NativeProxy", "FFI call failed [GetTlsFingerprintProfile]: ${t.message}", t)
+            null
+        }
+    }
+
+    fun setScreenState(screenOn: Boolean, powerSaveMode: Boolean) {
+        try {
+            ProxyLibrary.INSTANCE.SetScreenState(
+                if (screenOn) 1 else 0,
+                if (powerSaveMode) 1 else 0
+            )
+        } catch (t: Throwable) {
+            AppLogger.e("NativeProxy", "FFI call failed [SetScreenState]: ${t.message}", t)
+        }
+    }
+
     fun setTlsRecordPaddingEnabled(enabled: Boolean) {
         try {
             ProxyLibrary.INSTANCE.SetTlsRecordPaddingEnabled(if (enabled) 1 else 0)
@@ -1221,6 +1277,92 @@ object NativeProxy {
             ProxyLibrary.INSTANCE.IsFlowsealPerDcEnabled() != 0
         } catch (t: Throwable) {
             AppLogger.w("NativeProxy", "FFI call failed [IsFlowsealPerDcEnabled]: ${t.message}")
+            false
+        }
+    }
+
+    fun setTlsSplitAllDomainsEnabled(enabled: Boolean) {
+        try {
+            ProxyLibrary.INSTANCE.SetTlsSplitAllDomainsEnabled(if (enabled) 1 else 0)
+        } catch (t: Throwable) {
+            AppLogger.w("NativeProxy", "FFI call failed [SetTlsSplitAllDomainsEnabled]: ${t.message}")
+        }
+    }
+
+    fun isTlsSplitAllDomainsEnabled(): Boolean {
+        return try {
+            ProxyLibrary.INSTANCE.IsTlsSplitAllDomainsEnabled() != 0
+        } catch (t: Throwable) {
+            AppLogger.w("NativeProxy", "FFI call failed [IsTlsSplitAllDomainsEnabled]: ${t.message}")
+            false
+        }
+    }
+
+    fun setWsHttpFallbackEnabled(enabled: Boolean) {
+        try {
+            ProxyLibrary.INSTANCE.SetWsHttpFallbackEnabled(if (enabled) 1 else 0)
+        } catch (t: Throwable) {
+            AppLogger.w("NativeProxy", "FFI call failed [SetWsHttpFallbackEnabled]: ${t.message}")
+        }
+    }
+
+    fun isWsHttpFallbackEnabled(): Boolean {
+        return try {
+            ProxyLibrary.INSTANCE.IsWsHttpFallbackEnabled() != 0
+        } catch (t: Throwable) {
+            AppLogger.w("NativeProxy", "FFI call failed [IsWsHttpFallbackEnabled]: ${t.message}")
+            false
+        }
+    }
+
+    fun setMediaGatewayMode(mode: Int) {
+        val clamped = if (mode in 0..2) mode else 0
+        try {
+            ProxyLibrary.INSTANCE.SetMediaGatewayMode(clamped)
+        } catch (t: Throwable) {
+            AppLogger.w("NativeProxy", "FFI call failed [SetMediaGatewayMode]: ${t.message}")
+        }
+    }
+
+    fun getMediaGatewayMode(): Int {
+        return try {
+            ProxyLibrary.INSTANCE.GetMediaGatewayMode().let { if (it in 0..2) it else 0 }
+        } catch (t: Throwable) {
+            AppLogger.w("NativeProxy", "FFI call failed [GetMediaGatewayMode]: ${t.message}")
+            0
+        }
+    }
+
+    fun setSocks5SafeMediaHandshakeEnabled(enabled: Boolean) {
+        try {
+            ProxyLibrary.INSTANCE.SetSocks5SafeMediaHandshakeEnabled(if (enabled) 1 else 0)
+        } catch (t: Throwable) {
+            AppLogger.w("NativeProxy", "FFI call failed [SetSocks5SafeMediaHandshakeEnabled]: ${t.message}")
+        }
+    }
+
+    fun isSocks5SafeMediaHandshakeEnabled(): Boolean {
+        return try {
+            ProxyLibrary.INSTANCE.IsSocks5SafeMediaHandshakeEnabled() != 0
+        } catch (t: Throwable) {
+            AppLogger.w("NativeProxy", "FFI call failed [IsSocks5SafeMediaHandshakeEnabled]: ${t.message}")
+            false
+        }
+    }
+
+    fun setMediaCdnStripeEnabled(enabled: Boolean) {
+        try {
+            ProxyLibrary.INSTANCE.SetMediaCdnStripeEnabled(if (enabled) 1 else 0)
+        } catch (t: Throwable) {
+            AppLogger.w("NativeProxy", "FFI call failed [SetMediaCdnStripeEnabled]: ${t.message}")
+        }
+    }
+
+    fun isMediaCdnStripeEnabled(): Boolean {
+        return try {
+            ProxyLibrary.INSTANCE.IsMediaCdnStripeEnabled() != 0
+        } catch (t: Throwable) {
+            AppLogger.w("NativeProxy", "FFI call failed [IsMediaCdnStripeEnabled]: ${t.message}")
             false
         }
     }

@@ -234,9 +234,16 @@ class NetworkConditionEvaluatorTest {
             "..",
             "app/src/main/java/com/mirrly/tgproxy/service/ProxyForegroundService.kt"
         ).canonicalFile.readText()
-        val uiSource = File(
+        val settingsScreenSource = File(
             "..",
             "app/src/main/java/com/mirrly/tgproxy/ui/SettingsScreen.kt"
+        ).canonicalFile.readText()
+        val settingsNetworkTabSource = File(
+            "..",
+            "app/src/main/java/com/mirrly/tgproxy/ui/SettingsNetworkTab.kt"
+        ).canonicalFile.readText()
+        val localProxySource = File(
+            "src/main/kotlin/com/mirrly/tgproxy/core/LocalProxyServer.kt"
         ).canonicalFile.readText()
         val duplicateEvaluator = File(
             "..",
@@ -245,8 +252,9 @@ class NetworkConditionEvaluatorTest {
 
         assertFalse(duplicateEvaluator.exists())
         assertFalse(serviceSource.contains("NetworkConditionEvaluator.evaluate"))
-        assertFalse(uiSource.contains("NetworkConditionEvaluator.evaluate"))
-        assertTrue(uiSource.contains("server.adaptiveNetworkDecision.collectAsState()"))
-        assertTrue(uiSource.contains("server.setNagleMode(mode)"))
+        assertFalse(settingsScreenSource.contains("NetworkConditionEvaluator.evaluate"))
+        assertFalse(settingsNetworkTabSource.contains("NetworkConditionEvaluator.evaluate"))
+        assertTrue(localProxySource.contains("val adaptiveNetworkDecision:"))
+        assertTrue(settingsNetworkTabSource.contains("app.proxyServer.setNagleMode(mode)"))
     }
 }

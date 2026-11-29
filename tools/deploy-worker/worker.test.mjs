@@ -226,3 +226,52 @@ test('apiws monolithic transport accepts connection, defers TCP connect, and str
   assert.equal(connectCalled, true, 'TCP connect must be called upon first WS message');
   assert.deepEqual(receivedData, [new Uint8Array([5, 6, 7, 8])]);
 });
+
+test('worker enforces AUTH_TOKEN when configured while preserving open fallback when unset', async () => {
+  class TestResponse { constructor(body, options) { this.body = body; this.status = options?.status ?? 200; Object.assign(this, options); } }
+  const worker = new Function('connect', 'WebSocketPair', 'Response', 'WebSocket', source)(
+    () => ({ opened: Promise.resolve(), readable: new ReadableStream(), writable: new WritableStream(), close() {} }),
+    class Pair {},
+    TestResponse,
+    { OPEN: 1, CLOSING: 2 }
+  );
+
+  // Without AUTH_TOKEN configured, status endpoint remains backward compatible
+  const openRes = await worker.fetch(new Request('https://relay.test/'), {}, { waitUntil() {} });
+  assert.equal(openRes.status, 200);
+  assert.equal(JSON.parse(openRes.body).auth_required, false);
+
+  const env = { AUTH_TOKEN: 's3cr3t-mirrly-token' };
+
+  // Missing or mismatched credentials must fail with 401 across endpoints
+  for (const url of ['https://relay.test/', 'https://relay.test/probe', 'https://relay.test/tcp-v2?target=149.154.167.50:443']) {
+    const missing = await worker.fetch(new Request(url, { headers: { Upgrade: 'websocket' } }), env, { waitUntil() {} });
+    assert.equal(missing.status, 401, `Missing token must be rejected for ${url}`);
+
+    const wrong = await worker.fetch(new Request(url, { headers: { 'X-Mirrly-Token': 'wrong-token' } }), env, { waitUntil() {} });
+    assert.equal(wrong.status, 401, `Wrong token must be rejected for ${url}`);
+  }
+
+  // Valid token via X-Mirrly-Token, Authorization Bearer, or ?token= passes auth gate
+  const headerOk = await worker.fetch(
+    new Request('https://relay.test/', { headers: { 'X-Mirrly-Token': 's3cr3t-mirrly-token' } }),
+    env,
+    { waitUntil() {} }
+  );
+  assert.equal(headerOk.status, 200);
+  assert.equal(JSON.parse(headerOk.body).auth_required, true);
+
+  const bearerOk = await worker.fetch(
+    new Request('https://relay.test/', { headers: { Authorization: 'Bearer s3cr3t-mirrly-token' } }),
+    env,
+    { waitUntil() {} }
+  );
+  assert.equal(bearerOk.status, 200);
+
+  const queryOk = await worker.fetch(
+    new Request('https://relay.test/?token=s3cr3t-mirrly-token'),
+    env,
+    { waitUntil() {} }
+  );
+  assert.equal(queryOk.status, 200);
+});

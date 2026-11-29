@@ -346,6 +346,8 @@ object DiagnosticReportGenerator {
      */
     fun sanitizeText(input: String): String {
         var text = input
+        // Маскирование OAuth query-параметров (code, state, code_verifier, токены)
+        text = com.mirrly.tgproxy.core.AppLogger.sanitizeLogMessage(text)
         // Маскирование WireGuard Base64 32-byte keys (44 chars ending with =)
         text = text.replace(Regex("[A-Za-z0-9+/]{43}="), "[REDACTED_KEY]")
         // Маскирование токенов вида tok_... или token=...

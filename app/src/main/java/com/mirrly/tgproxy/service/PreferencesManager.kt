@@ -86,6 +86,21 @@ class PreferencesManager(private val context: Context) {
     private val _isFlowsealPerDcEnabledFlow = MutableStateFlow(isFlowsealPerDcEnabled())
     val isFlowsealPerDcEnabledFlow: StateFlow<Boolean> = _isFlowsealPerDcEnabledFlow.asStateFlow()
 
+    private val _isTlsSplitAllDomainsEnabledFlow = MutableStateFlow(isTlsSplitAllDomainsEnabled())
+    val isTlsSplitAllDomainsEnabledFlow: StateFlow<Boolean> = _isTlsSplitAllDomainsEnabledFlow.asStateFlow()
+
+    private val _isWsHttpFallbackEnabledFlow = MutableStateFlow(isWsHttpFallbackEnabled())
+    val isWsHttpFallbackEnabledFlow: StateFlow<Boolean> = _isWsHttpFallbackEnabledFlow.asStateFlow()
+
+    private val _mediaGatewayModeFlow = MutableStateFlow(getMediaGatewayMode())
+    val mediaGatewayModeFlow: StateFlow<Int> = _mediaGatewayModeFlow.asStateFlow()
+
+    private val _isSocks5SafeMediaHandshakeEnabledFlow = MutableStateFlow(isSocks5SafeMediaHandshakeEnabled())
+    val isSocks5SafeMediaHandshakeEnabledFlow: StateFlow<Boolean> = _isSocks5SafeMediaHandshakeEnabledFlow.asStateFlow()
+
+    private val _isMediaCdnStripeEnabledFlow = MutableStateFlow(isMediaCdnStripeEnabled())
+    val isMediaCdnStripeEnabledFlow: StateFlow<Boolean> = _isMediaCdnStripeEnabledFlow.asStateFlow()
+
     private val _useWorkerMtprotoFlow = MutableStateFlow(prefs.getBoolean("use_worker_mtproto", false))
     val useWorkerMtprotoFlow: StateFlow<Boolean> = _useWorkerMtprotoFlow.asStateFlow()
 
@@ -609,6 +624,21 @@ class PreferencesManager(private val context: Context) {
         if (key == KEY_FLOWSEAL_PER_DC_ENABLED) {
             _isFlowsealPerDcEnabledFlow.value = sharedPreferences.getBoolean(key, false)
         }
+        if (key == KEY_TLS_SPLIT_ALL_DOMAINS_ENABLED) {
+            _isTlsSplitAllDomainsEnabledFlow.value = sharedPreferences.getBoolean(key, false)
+        }
+        if (key == KEY_WS_HTTP_FALLBACK_ENABLED) {
+            _isWsHttpFallbackEnabledFlow.value = sharedPreferences.getBoolean(key, false)
+        }
+        if (key == KEY_MEDIA_GATEWAY_MODE) {
+            _mediaGatewayModeFlow.value = sharedPreferences.getInt(key, 0).let { if (it in 0..2) it else 0 }
+        }
+        if (key == KEY_SOCKS5_SAFE_MEDIA_HANDSHAKE_ENABLED) {
+            _isSocks5SafeMediaHandshakeEnabledFlow.value = sharedPreferences.getBoolean(key, false)
+        }
+        if (key == KEY_MEDIA_CDN_STRIPE_ENABLED) {
+            _isMediaCdnStripeEnabledFlow.value = sharedPreferences.getBoolean(key, false)
+        }
         if (key == KEY_SOCKS5_UPLINK_MODE) {
             val mode = sharedPreferences.getInt(key, 1)
             _socks5UplinkModeFlow.value = mode
@@ -870,6 +900,11 @@ class PreferencesManager(private val context: Context) {
         val isTlsRecordPaddingEnabled = prefs.getBoolean(KEY_TLS_RECORD_PADDING_ENABLED, defaults.isTlsRecordPaddingEnabled)
         val isTlsClientHelloSplitEnabled = prefs.getBoolean(KEY_TLS_CLIENT_HELLO_SPLIT_ENABLED, defaults.isTlsClientHelloSplitEnabled)
         val isFlowsealPerDcEnabled = prefs.getBoolean(KEY_FLOWSEAL_PER_DC_ENABLED, defaults.isFlowsealPerDcEnabled)
+        val isTlsSplitAllDomainsEnabled = prefs.getBoolean(KEY_TLS_SPLIT_ALL_DOMAINS_ENABLED, defaults.isTlsSplitAllDomainsEnabled)
+        val isWsHttpFallbackEnabled = prefs.getBoolean(KEY_WS_HTTP_FALLBACK_ENABLED, defaults.isWsHttpFallbackEnabled)
+        val mediaGatewayMode = prefs.getInt(KEY_MEDIA_GATEWAY_MODE, defaults.mediaGatewayMode).let { if (it in 0..2) it else 0 }
+        val isSocks5SafeMediaHandshakeEnabled = prefs.getBoolean(KEY_SOCKS5_SAFE_MEDIA_HANDSHAKE_ENABLED, defaults.isSocks5SafeMediaHandshakeEnabled)
+        val isMediaCdnStripeEnabled = prefs.getBoolean(KEY_MEDIA_CDN_STRIPE_ENABLED, defaults.isMediaCdnStripeEnabled)
         val qosMigrationDone = prefs.getBoolean("qos_default_disabled_migrated_v2", false)
         val isBatteryGuardEnabled = if (!qosMigrationDone) {
             false
@@ -945,6 +980,11 @@ class PreferencesManager(private val context: Context) {
             isTlsRecordPaddingEnabled = isTlsRecordPaddingEnabled,
             isTlsClientHelloSplitEnabled = isTlsClientHelloSplitEnabled,
             isFlowsealPerDcEnabled = isFlowsealPerDcEnabled,
+            isTlsSplitAllDomainsEnabled = isTlsSplitAllDomainsEnabled,
+            isWsHttpFallbackEnabled = isWsHttpFallbackEnabled,
+            mediaGatewayMode = mediaGatewayMode,
+            isSocks5SafeMediaHandshakeEnabled = isSocks5SafeMediaHandshakeEnabled,
+            isMediaCdnStripeEnabled = isMediaCdnStripeEnabled,
             mtprotoStandbyPerActiveSlotValue = poolSize,
             autostartOnBoot = autostart,
             speedPresetName = speedPresetName,
@@ -1068,6 +1108,11 @@ class PreferencesManager(private val context: Context) {
             .putBoolean(KEY_TLS_ENABLED, config.isTlsEnabled)
             .putBoolean(KEY_TLS_RECORD_PADDING_ENABLED, config.isTlsRecordPaddingEnabled)
             .putBoolean(KEY_FLOWSEAL_PER_DC_ENABLED, config.isFlowsealPerDcEnabled)
+            .putBoolean(KEY_TLS_SPLIT_ALL_DOMAINS_ENABLED, config.isTlsSplitAllDomainsEnabled)
+            .putBoolean(KEY_WS_HTTP_FALLBACK_ENABLED, config.isWsHttpFallbackEnabled)
+            .putInt(KEY_MEDIA_GATEWAY_MODE, config.mediaGatewayMode.let { if (it in 0..2) it else 0 })
+            .putBoolean(KEY_SOCKS5_SAFE_MEDIA_HANDSHAKE_ENABLED, config.isSocks5SafeMediaHandshakeEnabled)
+            .putBoolean(KEY_MEDIA_CDN_STRIPE_ENABLED, config.isMediaCdnStripeEnabled)
             .putBoolean("is_adaptive_qos_enabled", config.isAdaptiveQoSEnabled)
             .putBoolean("dial_throttling_enabled", config.isDialThrottlingEnabled)
             .putBoolean("is_alarm_clock_watchdog_enabled", config.isAlarmClockWatchdogEnabled)
@@ -1106,6 +1151,11 @@ class PreferencesManager(private val context: Context) {
         _vpnTlsEnabledFlow.value = config.isVpnTlsEnabled
         _isTlsRecordPaddingEnabledFlow.value = config.isTlsRecordPaddingEnabled
         _isFlowsealPerDcEnabledFlow.value = config.isFlowsealPerDcEnabled
+        _isTlsSplitAllDomainsEnabledFlow.value = config.isTlsSplitAllDomainsEnabled
+        _isWsHttpFallbackEnabledFlow.value = config.isWsHttpFallbackEnabled
+        _mediaGatewayModeFlow.value = config.mediaGatewayMode.let { if (it in 0..2) it else 0 }
+        _isSocks5SafeMediaHandshakeEnabledFlow.value = config.isSocks5SafeMediaHandshakeEnabled
+        _isMediaCdnStripeEnabledFlow.value = config.isMediaCdnStripeEnabled
         _isAlarmClockWatchdogEnabledFlow.value = config.isAlarmClockWatchdogEnabled
         _isCpuAntiFreezeEnabledFlow.value = config.isCpuAntiFreezeEnabled
         _isTrafficPulseEnabledFlow.value = config.isTrafficPulseEnabled
@@ -2320,6 +2370,11 @@ class PreferencesManager(private val context: Context) {
         const val KEY_TLS_RECORD_PADDING_ENABLED = "tls_record_padding_enabled"
         const val KEY_TLS_CLIENT_HELLO_SPLIT_ENABLED = "tls_client_hello_split_enabled"
         const val KEY_FLOWSEAL_PER_DC_ENABLED = "flowseal_per_dc_enabled"
+        const val KEY_TLS_SPLIT_ALL_DOMAINS_ENABLED = "tls_split_all_domains_enabled"
+        const val KEY_WS_HTTP_FALLBACK_ENABLED = "ws_http_fallback_enabled"
+        const val KEY_MEDIA_GATEWAY_MODE = "media_gateway_mode"
+        const val KEY_SOCKS5_SAFE_MEDIA_HANDSHAKE_ENABLED = "socks5_safe_media_handshake_enabled"
+        const val KEY_MEDIA_CDN_STRIPE_ENABLED = "media_cdn_stripe_enabled"
         const val KEY_ACTIVE_WORKER_ID_SOCKS5 = "active_worker_id_socks5"
         const val KEY_ACTIVE_WORKER_ID_MTPROTO = "active_worker_id_mtproto"
         const val KEY_USER_PRIMARY_WORKER_ID_SOCKS5 = "user_primary_worker_id_socks5"
@@ -2425,6 +2480,11 @@ class PreferencesManager(private val context: Context) {
             report.put("timestamp_utc_ms", System.currentTimeMillis())
             report.put("tls_enabled", config.isTlsEnabled)
             report.put("vpn_tls_enabled", config.isVpnTlsEnabled)
+            report.put("tls_split_all_domains_enabled", config.isTlsSplitAllDomainsEnabled)
+            report.put("ws_http_fallback_enabled", config.isWsHttpFallbackEnabled)
+            report.put("media_gateway_mode", config.mediaGatewayMode)
+            report.put("socks5_safe_media_handshake_enabled", config.isSocks5SafeMediaHandshakeEnabled)
+            report.put("media_cdn_stripe_enabled", config.isMediaCdnStripeEnabled)
             report.put("uplink_mode", config.uplinkModeName)
             report.put("proxy_mode", config.proxyModeName)
             report.put("bind_port", config.bindPort)
@@ -3407,6 +3467,90 @@ class PreferencesManager(private val context: Context) {
             app?.config?.isFlowsealPerDcEnabled = enabled
             app?.proxyServer?.applyFlowsealPerDcEnabled(enabled)
         } catch (_: Exception) {}
+    }
+
+    fun isTlsSplitAllDomainsEnabled(): Boolean = prefs.getBoolean(KEY_TLS_SPLIT_ALL_DOMAINS_ENABLED, false)
+
+    fun setTlsSplitAllDomainsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_TLS_SPLIT_ALL_DOMAINS_ENABLED, enabled).apply()
+        _isTlsSplitAllDomainsEnabledFlow.value = enabled
+        try {
+            val app = context.applicationContext as? com.mirrly.tgproxy.MirrlyApplication
+            app?.config?.isTlsSplitAllDomainsEnabled = enabled
+            app?.proxyServer?.applyTlsSplitAllDomainsEnabled(enabled)
+        } catch (_: Exception) {
+            com.mirrly.tgproxy.core.NativeProxy.setTlsSplitAllDomainsEnabled(enabled)
+        }
+    }
+
+    fun isWsHttpFallbackEnabled(): Boolean = prefs.getBoolean(KEY_WS_HTTP_FALLBACK_ENABLED, false)
+
+    fun setWsHttpFallbackEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_WS_HTTP_FALLBACK_ENABLED, enabled).apply()
+        _isWsHttpFallbackEnabledFlow.value = enabled
+        try {
+            val app = context.applicationContext as? com.mirrly.tgproxy.MirrlyApplication
+            app?.config?.isWsHttpFallbackEnabled = enabled
+            app?.proxyServer?.applyWsHttpFallbackEnabled(enabled)
+        } catch (_: Exception) {
+            com.mirrly.tgproxy.core.NativeProxy.setWsHttpFallbackEnabled(enabled)
+        }
+    }
+
+    fun getMediaGatewayMode(): Int = prefs.getInt(KEY_MEDIA_GATEWAY_MODE, 0).let { if (it in 0..2) it else 0 }
+
+    fun setMediaGatewayMode(mode: Int) {
+        val clamped = if (mode in 0..2) mode else 0
+        prefs.edit().putInt(KEY_MEDIA_GATEWAY_MODE, clamped).apply()
+        _mediaGatewayModeFlow.value = clamped
+        try {
+            val app = context.applicationContext as? com.mirrly.tgproxy.MirrlyApplication
+            app?.config?.mediaGatewayMode = clamped
+            app?.proxyServer?.applyMediaGatewayMode(clamped)
+        } catch (_: Exception) {
+            com.mirrly.tgproxy.core.NativeProxy.setMediaGatewayMode(clamped)
+        }
+    }
+
+    fun isSocks5SafeMediaHandshakeEnabled(): Boolean = prefs.getBoolean(KEY_SOCKS5_SAFE_MEDIA_HANDSHAKE_ENABLED, false)
+
+    fun setSocks5SafeMediaHandshakeEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SOCKS5_SAFE_MEDIA_HANDSHAKE_ENABLED, enabled).apply()
+        _isSocks5SafeMediaHandshakeEnabledFlow.value = enabled
+        try {
+            val app = context.applicationContext as? com.mirrly.tgproxy.MirrlyApplication
+            app?.config?.isSocks5SafeMediaHandshakeEnabled = enabled
+            app?.proxyServer?.applySocks5SafeMediaHandshakeEnabled(enabled)
+        } catch (_: Exception) {
+            com.mirrly.tgproxy.core.NativeProxy.setSocks5SafeMediaHandshakeEnabled(enabled)
+        }
+    }
+
+    fun isMediaCdnStripeEnabled(): Boolean = prefs.getBoolean(KEY_MEDIA_CDN_STRIPE_ENABLED, false)
+
+    fun setMediaCdnStripeEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_MEDIA_CDN_STRIPE_ENABLED, enabled).apply()
+        _isMediaCdnStripeEnabledFlow.value = enabled
+        try {
+            val app = context.applicationContext as? com.mirrly.tgproxy.MirrlyApplication
+            app?.config?.isMediaCdnStripeEnabled = enabled
+            app?.proxyServer?.applyMediaCdnStripeEnabled(enabled)
+        } catch (_: Exception) {
+            com.mirrly.tgproxy.core.NativeProxy.setMediaCdnStripeEnabled(enabled)
+        }
+    }
+
+    fun resetMediaRescueSettingsToDefaults(config: ProxyConfig) {
+        setTlsSplitAllDomainsEnabled(false)
+        setWsHttpFallbackEnabled(false)
+        setMediaGatewayMode(0)
+        setSocks5SafeMediaHandshakeEnabled(false)
+        setMediaCdnStripeEnabled(false)
+        config.isTlsSplitAllDomainsEnabled = false
+        config.isWsHttpFallbackEnabled = false
+        config.mediaGatewayMode = 0
+        config.isSocks5SafeMediaHandshakeEnabled = false
+        config.isMediaCdnStripeEnabled = false
     }
 
     fun isTlsEnabled(): Boolean = prefs.getBoolean(
