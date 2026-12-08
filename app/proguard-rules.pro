@@ -74,11 +74,17 @@
 -keep class com.mirrly.tgproxy.ui.** { *; }
 -keep class com.mirrly.tgproxy.util.** { *; }
 -keep class com.mirrly.tgproxy.service.** { *; }
+-keep class com.mirrly.tgproxy.service.masque.** { *; }
+-keep interface com.mirrly.tgproxy.service.masque.** { *; }
+-keepclasseswithmembernames class com.mirrly.tgproxy.service.masque.** {
+    native <methods>;
+}
 -keepclassmembers class com.mirrly.tgproxy.** {
     public *;
     protected *;
 }
 -dontwarn com.mirrly.tgproxy.ui.**
 -dontwarn com.mirrly.tgproxy.util.**
+-dontwarn com.mirrly.tgproxy.service.masque.**
 
 

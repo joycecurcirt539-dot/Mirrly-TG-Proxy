@@ -92,6 +92,8 @@ import com.mirrly.tgproxy.core.ProxyMode
 import com.mirrly.tgproxy.core.SpeedPreset
 import com.mirrly.tgproxy.core.VpnDnsMode
 import com.mirrly.tgproxy.service.MirrlyVpnService
+import com.mirrly.tgproxy.service.masque.VpnEngineBridge
+import com.mirrly.tgproxy.ui.masque.MasqueSettingsSection
 import com.mirrly.tgproxy.ui.theme.AmoledBorder
 import com.mirrly.tgproxy.ui.theme.LocalProtocolColors
 import com.mirrly.tgproxy.ui.theme.ProtocolColors
@@ -147,6 +149,7 @@ fun SettingsNetworkTab(
     vpnSplitTunnelPackagesCount: Int,
     onOpenVpnDnsSelector: () -> Unit,
     onOpenSplitTunnelApps: () -> Unit,
+    onOpenMasqueAccountSheet: () -> Unit = {},
     expandedInfoKey: String?,
     onToggleInfo: (String) -> Unit,
     onDeepInfoClick: (String) -> Unit,
@@ -279,22 +282,33 @@ fun SettingsNetworkTab(
                     }
 
                     SettingsProtocolMode.VPN -> {
-                        VpnUplinkGroupContent(
-                            config = config,
-                            accentColor = accent,
-                            vpnState = vpnState,
-                            isVpnTlsEnabled = isVpnTlsEnabled,
-                            vpnDnsMode = vpnDnsMode,
-                            vpnCustomDnsIps = vpnCustomDnsIps,
-                            vpnSplitTunnelEnabled = vpnSplitTunnelEnabled,
-                            vpnSplitTunnelAllowlist = vpnSplitTunnelAllowlist,
-                            vpnSplitTunnelPackagesCount = vpnSplitTunnelPackagesCount,
-                            onOpenVpnDnsSelector = onOpenVpnDnsSelector,
-                            onOpenSplitTunnelApps = onOpenSplitTunnelApps,
-                            expandedInfoKey = expandedInfoKey,
-                            onToggleInfo = onToggleInfo,
-                            onDeepInfoClick = onDeepInfoClick
-                        )
+                        if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                            MasqueSettingsSection(
+                                accentColor = accent,
+                                vpnState = vpnState,
+                                onOpenAccountSheet = onOpenMasqueAccountSheet,
+                                onOpenSplitTunnelApps = onOpenSplitTunnelApps,
+                                expandedInfoKey = expandedInfoKey,
+                                onToggleInfo = onToggleInfo
+                            )
+                        } else {
+                            VpnUplinkGroupContent(
+                                config = config,
+                                accentColor = accent,
+                                vpnState = vpnState,
+                                isVpnTlsEnabled = isVpnTlsEnabled,
+                                vpnDnsMode = vpnDnsMode,
+                                vpnCustomDnsIps = vpnCustomDnsIps,
+                                vpnSplitTunnelEnabled = vpnSplitTunnelEnabled,
+                                vpnSplitTunnelAllowlist = vpnSplitTunnelAllowlist,
+                                vpnSplitTunnelPackagesCount = vpnSplitTunnelPackagesCount,
+                                onOpenVpnDnsSelector = onOpenVpnDnsSelector,
+                                onOpenSplitTunnelApps = onOpenSplitTunnelApps,
+                                expandedInfoKey = expandedInfoKey,
+                                onToggleInfo = onToggleInfo,
+                                onDeepInfoClick = onDeepInfoClick
+                            )
+                        }
                     }
                 }
             }

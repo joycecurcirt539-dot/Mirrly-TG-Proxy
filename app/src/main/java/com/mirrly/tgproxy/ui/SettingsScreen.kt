@@ -18,9 +18,13 @@
 
 package com.mirrly.tgproxy.ui
 
+import android.app.Activity
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -58,6 +62,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.mirrly.tgproxy.MirrlyApplication
+import com.mirrly.tgproxy.R
 import com.mirrly.tgproxy.core.AppLogger
 import com.mirrly.tgproxy.core.NativeProxy
 import com.mirrly.tgproxy.core.ProxyConfig
@@ -69,6 +74,10 @@ import com.mirrly.tgproxy.service.ProxyForegroundService
 import com.mirrly.tgproxy.service.SleepTimerManager
 import com.mirrly.tgproxy.service.cloudflare.CloudflareOAuthManager
 import com.mirrly.tgproxy.service.cloudflare.ServerAuthState
+import com.mirrly.tgproxy.service.masque.MasquePreferences
+import com.mirrly.tgproxy.service.masque.MasqueVpnService
+import com.mirrly.tgproxy.service.masque.VpnEngineBridge
+import com.mirrly.tgproxy.ui.masque.MasqueAccountSheet
 import com.mirrly.tgproxy.ui.theme.VpnThemeManager
 import com.mirrly.tgproxy.ui.theme.VpnUiState
 import com.mirrly.tgproxy.ui.theme.adaptiveContainerWidth
@@ -159,6 +168,21 @@ fun SettingsScreen(
 
     var selectedSpeedPresetName by remember { mutableStateOf(config.speedPresetName) }
     var autostart by remember { mutableStateOf(config.autostartOnBoot) }
+    var vpnAutostart by remember { mutableStateOf(config.vpnAutostartOnBoot) }
+    val vpnAutostartPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            vpnAutostart = true
+            config.vpnAutostartOnBoot = true
+            app.saveConfig()
+        } else {
+            vpnAutostart = false
+            config.vpnAutostartOnBoot = false
+            app.saveConfig()
+            Toast.makeText(context, context.getString(R.string.vpn_permission_denied), Toast.LENGTH_SHORT).show()
+        }
+    }
     var infoKey by remember { mutableStateOf<String?>(null) }
     var expandedInfoKey by rememberSaveable { mutableStateOf<String?>(null) }
     val onToggleInlineInfo: (String) -> Unit = { key ->
@@ -179,15 +203,21 @@ fun SettingsScreen(
     val coroutineScope = rememberCoroutineScope()
     val timerState by SleepTimerManager.timerState.collectAsState()
     val isVpnTlsEnabled by app.prefsManager.vpnTlsEnabledFlow.collectAsState()
-    val vpnState by MirrlyVpnService.vpnState.collectAsState()
+    val legacyVpnState by MirrlyVpnService.vpnState.collectAsState()
+    val masqueVpnState by MasqueVpnService.vpnState.collectAsState()
+    val vpnState = if (VpnEngineBridge.USE_MASQUE_PRIMARY) masqueVpnState else legacyVpnState
+    val masquePrefs = remember { MasquePreferences.getInstance(context) }
+    val masqueSplitPackages by masquePrefs.splitTunnelPackagesFlow.collectAsState()
     val vpnSplitTunnelEnabled by app.prefsManager.vpnSplitTunnelEnabledFlow.collectAsState()
     val vpnSplitTunnelAllowlist by app.prefsManager.vpnSplitTunnelAllowlistFlow.collectAsState()
-    val vpnSplitTunnelPackages by app.prefsManager.vpnSplitTunnelPackagesFlow.collectAsState()
+    val legacySplitTunnelPackages by app.prefsManager.vpnSplitTunnelPackagesFlow.collectAsState()
+    val vpnSplitTunnelPackages = if (VpnEngineBridge.USE_MASQUE_PRIMARY) masqueSplitPackages else legacySplitTunnelPackages
     val vpnDnsMode by app.prefsManager.vpnDnsModeFlow.collectAsState()
     val vpnCustomDnsIps by app.prefsManager.vpnCustomDnsIpsFlow.collectAsState()
 
     var showVpnDnsDialog by rememberSaveable { mutableStateOf(false) }
     var showSplitTunnelAppsDialog by rememberSaveable { mutableStateOf(false) }
+    var showMasqueAccountSheet by rememberSaveable { mutableStateOf(false) }
     var showDonationDialog by remember { mutableStateOf(false) }
     var showCfAuthDialog by remember { mutableStateOf(false) }
     var showOnboardingDialog by remember { mutableStateOf(false) }
@@ -309,10 +339,21 @@ fun SettingsScreen(
             vpnColors = systemVpnColors,
             selectedPackages = vpnSplitTunnelPackages,
             onSave = { newSelection ->
-                app.prefsManager.setVpnSplitTunnelPackages(newSelection)
-                showSplitTunnelAppsDialog = false
-                if (vpnState == VpnUiState.CONNECTED) {
-                    MirrlyVpnService.restart(context)
+                if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                    masquePrefs.setSplitTunnelPackages(newSelection)
+                    if (newSelection.isNotEmpty() && !masquePrefs.isSplitTunnelEnabled()) {
+                        masquePrefs.setSplitTunnelEnabled(true)
+                    }
+                    showSplitTunnelAppsDialog = false
+                    if (MasqueVpnService.isRunning || vpnState == VpnUiState.CONNECTED) {
+                        MasqueVpnService.restart(context)
+                    }
+                } else {
+                    app.prefsManager.setVpnSplitTunnelPackages(newSelection)
+                    showSplitTunnelAppsDialog = false
+                    if (vpnState == VpnUiState.CONNECTED) {
+                        MirrlyVpnService.restart(context)
+                    }
                 }
             },
             onDismiss = { showSplitTunnelAppsDialog = false }
@@ -474,6 +515,7 @@ fun SettingsScreen(
                         vpnSplitTunnelPackagesCount = vpnSplitTunnelPackages.size,
                         onOpenVpnDnsSelector = { showVpnDnsDialog = true },
                         onOpenSplitTunnelApps = { showSplitTunnelAppsDialog = true },
+                        onOpenMasqueAccountSheet = { showMasqueAccountSheet = true },
                         expandedInfoKey = expandedInfoKey,
                         onToggleInfo = onToggleInlineInfo,
                         onDeepInfoClick = { infoKey = it },
@@ -495,10 +537,31 @@ fun SettingsScreen(
                             config.autostartOnBoot = newValue
                             app.saveConfig()
                         },
+                        vpnAutostart = vpnAutostart,
+                        onVpnAutostartChange = { newValue ->
+                            if (newValue) {
+                                val prepIntent = if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                                    MasqueVpnService.prepare(context)
+                                } else {
+                                    MirrlyVpnService.prepare(context)
+                                }
+                                if (prepIntent != null) {
+                                    vpnAutostartPermissionLauncher.launch(prepIntent)
+                                } else {
+                                    vpnAutostart = true
+                                    config.vpnAutostartOnBoot = true
+                                    app.saveConfig()
+                                }
+                            } else {
+                                vpnAutostart = false
+                                config.vpnAutostartOnBoot = false
+                                app.saveConfig()
+                            }
+                        },
                         timerState = timerState,
                         onLanguageChange = onLanguageChange,
                         onOpenOnboarding = onOpenOnboarding,
-                        onOpenVpnOnboarding = triggerVpnOnboarding,
+                        onOpenVpnOnboarding = if (VpnEngineBridge.USE_MASQUE_PRIMARY) { {} } else triggerVpnOnboarding,
                         onOpenAiOnboarding = { showAiOnboardingDialog = true },
                         onOpenDiagnosticReport = onOpenDiagnosticReport,
                         expandedInfoKey = expandedInfoKey,
@@ -569,11 +632,18 @@ fun SettingsScreen(
             )
         }
 
-        if (showVpnOnboardingDialog) {
+        if (showVpnOnboardingDialog && !VpnEngineBridge.USE_MASQUE_PRIMARY) {
             VpnOnboardingDialog(
                 onDismiss = { showVpnOnboardingDialog = false },
                 onCreateProfileAuto = { showVpnOnboardingDialog = false },
                 onOpenImport = { showVpnOnboardingDialog = false }
+            )
+        }
+
+        if (showMasqueAccountSheet && VpnEngineBridge.USE_MASQUE_PRIMARY) {
+            MasqueAccountSheet(
+                vpnColors = systemVpnColors,
+                onDismiss = { showMasqueAccountSheet = false }
             )
         }
 

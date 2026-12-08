@@ -19,8 +19,8 @@ android {
         applicationId = "com.mirrly.tgproxy"
         minSdk = 26
         targetSdk = 36
-        versionCode = 33
-        versionName = "2.1.3"
+        versionCode = 34
+        versionName = "2.1.4"
 
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -157,6 +157,7 @@ android {
             useLegacyPackaging = false
             keepDebugSymbols += "**/libmirrlyengine.so"
             keepDebugSymbols += "**/libmirrlyvpn.so"
+            keepDebugSymbols += "**/libmasquevpn.so"
         }
     }
     sourceSets {
@@ -179,7 +180,7 @@ android {
 val rootDirFile = rootProject.projectDir
 val buildCargoNdk = tasks.register<Exec>("buildCargoNdk") {
     group = "build"
-    description = "Builds mirrlyvpn native Rust library via cargo-ndk for active ABIs into app/src/main/jniLibs (libmirrlyengine.so is prebuilt from canonical mirrlyengine repo)"
+    description = "Builds mirrlyvpn and masquevpn native Rust libraries via cargo-ndk for active ABIs into app/src/main/jniLibs (libmirrlyengine.so is prebuilt from canonical mirrlyengine repo)"
     workingDir = rootDirFile
     inputs.dir(rootDirFile.resolve("mirrlyvpn/src")).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.files(
@@ -187,6 +188,13 @@ val buildCargoNdk = tasks.register<Exec>("buildCargoNdk") {
         rootDirFile.resolve("mirrlyvpn/Cargo.lock"),
         rootDirFile.resolve("mirrlyvpn/build.rs"),
         rootDirFile.resolve("mirrlyvpn/.cargo/config.toml")
+    ).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir(rootDirFile.resolve("masquevpn/src")).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir(rootDirFile.resolve("masquevpn/crates")).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(
+        rootDirFile.resolve("masquevpn/Cargo.toml"),
+        rootDirFile.resolve("masquevpn/Cargo.lock"),
+        rootDirFile.resolve("masquevpn/build.rs")
     ).withPathSensitivity(PathSensitivity.RELATIVE)
     if (singleAbiProp != null) {
         inputs.property("singleAbi", singleAbiProp)
@@ -203,7 +211,8 @@ val buildCargoNdk = tasks.register<Exec>("buildCargoNdk") {
 
 val isAnyJniLibMissing = activeAbis.any { abi ->
     !project.file("src/main/jniLibs/$abi/libmirrlyengine.so").exists() ||
-        !project.file("src/main/jniLibs/$abi/libmirrlyvpn.so").exists()
+        !project.file("src/main/jniLibs/$abi/libmirrlyvpn.so").exists() ||
+        !project.file("src/main/jniLibs/$abi/libmasquevpn.so").exists()
 }
 
 if (isAnyJniLibMissing || project.hasProperty("autoBuildNative") || System.getenv("AUTO_BUILD_NATIVE") == "true") {

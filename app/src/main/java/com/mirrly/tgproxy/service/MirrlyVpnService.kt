@@ -445,9 +445,10 @@ class MirrlyVpnService : VpnService() {
 
 
     private fun startVpn() {
-        ProxyResurrectionManager.cancel(this)
+        ProxyResurrectionManager.cancelImmediateResurrection(this)
         if (tunHolder != null && !tunHolder!!.isClosed()) {
             AppLogger.d(TAG, "VPN уже поднят и активен, повторный запуск пропущен")
+            MirrlyApplication.instance.prefsManager.setVpnModeEnabled(true)
             updateState(VpnInternalState.RUNNING)
             return
         }
@@ -465,11 +466,14 @@ class MirrlyVpnService : VpnService() {
         val signatureStatus = com.mirrly.tgproxy.util.SignatureVerifier.verify(applicationContext)
         if (!isDebug && (packageName != "com.mirrly.tgproxy" ||
                 signatureStatus == com.mirrly.tgproxy.util.SignatureStatus.UNOFFICIAL_MODIFIED)) {
+            MirrlyApplication.instance.prefsManager.setVpnModeEnabled(false)
             updateState(VpnInternalState.FAILED, VpnFailureReason.ESTABLISH_FAILED)
             stopForegroundSafely()
             stopSelf()
             return
         }
+
+        MirrlyApplication.instance.prefsManager.setVpnModeEnabled(true)
 
         startJob?.cancel()
         val gen = vpnGeneration.incrementAndGet()
@@ -1017,7 +1021,8 @@ class MirrlyVpnService : VpnService() {
     }
 
     private fun stopVpn() {
-        ProxyResurrectionManager.cancel(this)
+        MirrlyApplication.instance.prefsManager.setVpnModeEnabled(false)
+        ProxyResurrectionManager.cancelIfNoActiveServices(this)
         isResetting.set(false)
         vpnGeneration.incrementAndGet()
         updateState(VpnInternalState.STOPPING)

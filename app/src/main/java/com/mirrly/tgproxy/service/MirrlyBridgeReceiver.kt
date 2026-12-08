@@ -20,6 +20,8 @@ import com.mirrly.tgproxy.MirrlyApplication
 import com.mirrly.tgproxy.core.AppLogger
 import com.mirrly.tgproxy.core.ProxyMode
 import com.mirrly.tgproxy.core.SpeedPreset
+import com.mirrly.tgproxy.service.masque.MasqueVpnService
+import com.mirrly.tgproxy.service.masque.VpnEngineBridge
 
 /**
  * Cross-process IPC bridge receiver between Mirrly TG Proxy and MirrlyGram.
@@ -95,12 +97,23 @@ class MirrlyBridgeReceiver : BroadcastReceiver() {
                         }
                     }
                     CMD_TOGGLE_VPN -> {
-                        if (MirrlyVpnService.isRunning) {
-                            MirrlyVpnService.stop(context)
+                        if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                            if (MasqueVpnService.isRunning) {
+                                MasqueVpnService.stop(context)
+                            } else {
+                                val prep = MasqueVpnService.prepare(context)
+                                if (prep == null) {
+                                    MasqueVpnService.start(context)
+                                }
+                            }
                         } else {
-                            val prep = MirrlyVpnService.prepare(context)
-                            if (prep == null) {
-                                MirrlyVpnService.start(context)
+                            if (MirrlyVpnService.isRunning) {
+                                MirrlyVpnService.stop(context)
+                            } else {
+                                val prep = MirrlyVpnService.prepare(context)
+                                if (prep == null) {
+                                    MirrlyVpnService.start(context)
+                                }
                             }
                         }
                     }
@@ -206,7 +219,10 @@ class MirrlyBridgeReceiver : BroadcastReceiver() {
                     putExtra("ping_ms", server.currentPingMs)
                     putExtra("active_connections", stats.activeConnections.get())
                     putExtra("uplink", if (config.isSocks5Mode) "Anycast CDN" else (if (config.useWorkerMtproto) "Cloudflare Worker" else "Anycast CDN"))
-                    putExtra("vpn_running", MirrlyVpnService.isRunning)
+                    putExtra(
+                        "vpn_running",
+                        if (VpnEngineBridge.USE_MASQUE_PRIMARY) MasqueVpnService.isRunning else MirrlyVpnService.isRunning
+                    )
                 }
                 context.sendBroadcast(broadcastIntent, PERMISSION_BRIDGE_CONTROL)
             } catch (e: Exception) {

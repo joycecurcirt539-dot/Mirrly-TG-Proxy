@@ -41,6 +41,7 @@ import com.mirrly.tgproxy.core.PortListenerProtocol
 import com.mirrly.tgproxy.core.ProxyConfig
 import com.mirrly.tgproxy.core.ProxyMode
 import com.mirrly.tgproxy.service.cloudflare.CloudflareOAuthManager
+import com.mirrly.tgproxy.service.masque.MasqueVpnService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -377,7 +378,7 @@ object PortConflictDetector {
 
     private fun hasActiveSystemVpn(context: Context): Boolean {
         return try {
-            if (MirrlyVpnService.isRunning) return false
+            if (MirrlyVpnService.isRunning || MasqueVpnService.isRunning) return false
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
             val active = cm.activeNetwork ?: return false
             val caps = cm.getNetworkCapabilities(active) ?: return false

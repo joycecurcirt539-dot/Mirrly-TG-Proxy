@@ -19,34 +19,98 @@
 package com.mirrly.tgproxy.service
 
 import com.mirrly.tgproxy.BuildConfig
-import okhttp3.Dns
+import com.mirrly.tgproxy.core.TlsFragmentingSocketFactory
 import com.mirrly.tgproxy.core.WorkerRelayHealthProbe
 import com.mirrly.tgproxy.core.WorkerStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 
 object WorkerPingTester {
+    private val cfAnycastFallbackAddresses: List<InetAddress> by lazy {
+        listOf("162.159.192.1", "104.16.249.249", "188.114.97.1", "172.67.153.159")
+            .mapNotNull { ip -> runCatching { InetAddress.getByName(ip) }.getOrNull() }
+    }
+
+    internal fun isUsablePublicAddress(addr: InetAddress): Boolean =
+        !addr.isAnyLocalAddress &&
+            !addr.isLoopbackAddress &&
+            !addr.isLinkLocalAddress &&
+            !addr.isMulticastAddress &&
+            !addr.isSiteLocalAddress
+
+    internal fun isCloudflareLikeHost(hostname: String): Boolean {
+        val lower = hostname.trim().lowercase()
+        return lower.endsWith(".workers.dev") ||
+            lower.endsWith(".pages.dev") ||
+            lower.endsWith(".cloudflare.com") ||
+            lower.endsWith(".trycloudflare.com") ||
+            lower.endsWith(".co.uk")
+    }
+
+    internal fun resolveWithAnycastFallback(
+        hostname: String,
+        systemLookup: (String) -> List<InetAddress>
+    ): List<InetAddress> {
+        val systemResolved = try {
+            systemLookup(hostname).filter(::isUsablePublicAddress)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val isCfLike = isCloudflareLikeHost(hostname)
+        if (!isCfLike && systemResolved.isNotEmpty()) {
+            return systemResolved
+        }
+
+        val combined = LinkedHashSet<InetAddress>()
+        // Prioritize IPv4 before IPv6 on dual-stack mobile links where TSPU drops Anycast IPv6.
+        systemResolved.filterIsInstance<Inet4Address>().forEach { combined.add(it) }
+        if (isCfLike) {
+            cfAnycastFallbackAddresses.take(2).forEach { combined.add(it) }
+        }
+        systemResolved.filter { it !is Inet4Address }.forEach { combined.add(it) }
+        if (combined.isEmpty() && isCfLike) {
+            combined.addAll(cfAnycastFallbackAddresses)
+        }
+        if (combined.isEmpty()) {
+            throw UnknownHostException("Unable to resolve $hostname")
+        }
+        return combined.toList()
+    }
+
+    private val resilientCfDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> =
+            resolveWithAnycastFallback(hostname) { Dns.SYSTEM.lookup(it) }
+    }
+
     private val probe by lazy {
-        WorkerRelayHealthProbe(OkHttpClient.Builder()
-            .dns(Dns.SYSTEM)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .callTimeout(30, TimeUnit.SECONDS)
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .retryOnConnectionFailure(false)
-            .build())
+        WorkerRelayHealthProbe(
+            OkHttpClient.Builder()
+                .dns(resilientCfDns)
+                .socketFactory(TlsFragmentingSocketFactory())
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(25, TimeUnit.SECONDS)
+                .callTimeout(30, TimeUnit.SECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .retryOnConnectionFailure(true)
+                .build()
+        )
     }
 
     private val httpClient by lazy {
         OkHttpClient.Builder()
-            .dns(Dns.SYSTEM)
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
-            .callTimeout(6, TimeUnit.SECONDS)
+            .dns(resilientCfDns)
+            .socketFactory(TlsFragmentingSocketFactory())
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)
@@ -64,7 +128,7 @@ object WorkerPingTester {
             return@withContext WorkerStatus.ERROR_UNREACHABLE to null
         }
 
-        // 1. Попытка высокоточного SOCKS5 v2 релей-пробинга (WebSocket /tcp-v2 с 4-байтным контрольным ACK)
+        // 1. Попытка высокоточного SOCKS5 v2 релей-пробинга через нативное ядро
         try {
             val (statusStr, rttMs) = com.mirrly.tgproxy.core.NativeProxy.pingWorker(cleanDomain, 5000)
             if (statusStr == "ONLINE") {
@@ -74,28 +138,17 @@ object WorkerPingTester {
             }
         } catch (_: Throwable) {}
 
-        val isTlsEnabled = try {
-            com.mirrly.tgproxy.MirrlyApplication.instance.config.isTlsEnabled
-        } catch (_: Throwable) {
-            false
-        }
-        if (!isTlsEnabled) {
-            return@withContext WorkerStatus.ERROR_UNREACHABLE to null
-        }
-
-        val relayResult = probeRelayInternal(cleanDomain, timeoutMs = 25_000L)
-        if (relayResult.first == WorkerStatus.ONLINE) {
-            return@withContext relayResult
-        } else if (relayResult.first == WorkerStatus.RATE_LIMITED_429) {
+        // При выключенном транспортном TLS (:80) ТСПУ часто режет открытый HTTP GET /,
+        // поэтому дополнительно проверяем воркер по HTTPS с фрагментацией TLS ClientHello и Anycast DNS.
+        val relayResult = probeRelayInternal(cleanDomain, timeoutMs = 15_000L)
+        if (relayResult.first == WorkerStatus.ONLINE || relayResult.first == WorkerStatus.RATE_LIMITED_429) {
             return@withContext relayResult
         }
 
         // 2. Интеллектуальный HTTP & Signature Fallback:
         // Проверяем доступность воркера, статус Cloudflare и сигнатуру скрипта Mirrly
         val httpResult = verifyWorkerHttpEndpoint(cleanDomain)
-        if (httpResult.first == WorkerStatus.ONLINE) {
-            return@withContext httpResult
-        } else if (httpResult.first == WorkerStatus.RATE_LIMITED_429) {
+        if (httpResult.first == WorkerStatus.ONLINE || httpResult.first == WorkerStatus.RATE_LIMITED_429) {
             return@withContext httpResult
         }
 
@@ -132,14 +185,7 @@ object WorkerPingTester {
             return@withContext WorkerStatus.ERROR_UNREACHABLE to null
         }
 
-        val relayResult = probeRelayInternal(cleanDomain, timeoutMs)
-        if (relayResult.first == WorkerStatus.ONLINE) {
-            return@withContext relayResult
-        } else if (relayResult.first == WorkerStatus.RATE_LIMITED_429) {
-            return@withContext relayResult
-        }
-
-        relayResult
+        probeRelayInternal(cleanDomain, timeoutMs)
     }
 
     private suspend fun probeRelayInternal(cleanDomain: String, timeoutMs: Long): Pair<WorkerStatus, Long?> {
@@ -176,12 +222,12 @@ object WorkerPingTester {
                 val hasCfRay = response.header("cf-ray") != null
                 val isCloudflare = serverHeader.contains("cloudflare", ignoreCase = true) || hasCfRay
 
-                val hasMirrlySignature = body.contains("Mirrly TG Proxy", ignoreCase = true)
-                        || body.contains("Protected Telegram Relay", ignoreCase = true)
-                        || body.contains("Cloudflare WebSocket", ignoreCase = true)
-                        || (body.contains("\"status\"") && body.contains("\"online\""))
-                        || body.contains("Telegram MTProto", ignoreCase = true)
-                        || body.contains("Telegram SOCKS5", ignoreCase = true)
+                val hasMirrlySignature = body.contains("Mirrly TG Proxy", ignoreCase = true) ||
+                    body.contains("Protected Telegram Relay", ignoreCase = true) ||
+                    body.contains("Cloudflare WebSocket", ignoreCase = true) ||
+                    (body.contains("\"status\"") && body.contains("\"online\"")) ||
+                    body.contains("Telegram MTProto", ignoreCase = true) ||
+                    body.contains("Telegram SOCKS5", ignoreCase = true)
 
                 if (response.isSuccessful) {
                     if (hasMirrlySignature || (isCloudflare && (response.header("Content-Type")?.contains("json") == true || body.contains("online", ignoreCase = true)))) {

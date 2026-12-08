@@ -31,6 +31,9 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.mirrly.tgproxy.MirrlyApplication
 import com.mirrly.tgproxy.core.AppLogger
+import com.mirrly.tgproxy.core.AutostartPolicy
+import com.mirrly.tgproxy.service.masque.MasqueVpnService
+import com.mirrly.tgproxy.service.masque.VpnEngineBridge
 import com.mirrly.tgproxy.ui.MainActivity
 import java.util.concurrent.TimeUnit
 
@@ -70,8 +73,8 @@ object ProxyResurrectionManager {
     fun schedule(context: Context) {
         val app = MirrlyApplication.instance
         val prefsManager = app.prefsManager
-        if (!prefsManager.isProxyActive()) {
-            AppLogger.d(TAG, "schedule: proxy is not marked active in preferences, skipping")
+        if (!prefsManager.isProxyActive() && !prefsManager.isVpnModeEnabled()) {
+            AppLogger.d(TAG, "schedule: neither proxy nor VPN is marked active in preferences, skipping")
             return
         }
 
@@ -85,8 +88,8 @@ object ProxyResurrectionManager {
      * Запускает периодический сторожевой таймер (Heartbeat) при успешном старте службы.
      */
     fun startWatchdog(context: Context) {
-        val app = MirrlyApplication.instance
-        if (!app.prefsManager.isProxyActive()) return
+        val prefsManager = MirrlyApplication.instance.prefsManager
+        if (!prefsManager.isProxyActive() && !prefsManager.isVpnModeEnabled()) return
 
         cancelImmediateAlarms(context)
         scheduleWatchdogHeartbeat(context)
@@ -94,8 +97,32 @@ object ProxyResurrectionManager {
     }
 
     /**
+     * Снимает только немедленные задачи перезапуска (+1.5s / WorkManager), не отключая watchdog
+     * для другой активной службы.
+     */
+    fun cancelImmediateResurrection(context: Context) {
+        cancelImmediateAlarms(context)
+        cancelWorkManager(context)
+    }
+
+    /**
+     * Отменяет все задачи восстановления, если ни прокси, ни VPN больше не активны;
+     * иначе сохраняет watchdog для оставшейся активной службы.
+     */
+    fun cancelIfNoActiveServices(context: Context) {
+        val prefsManager = MirrlyApplication.instance.prefsManager
+        if (prefsManager.isProxyActive() || prefsManager.isVpnModeEnabled()) {
+            cancelImmediateAlarms(context)
+            cancelWorkManager(context)
+            AppLogger.d(TAG, "Keeping watchdog armed (proxy=${prefsManager.isProxyActive()}, vpn=${prefsManager.isVpnModeEnabled()})")
+            return
+        }
+        cancel(context)
+    }
+
+    /**
      * Отменяет все запланированные задачи восстановления и сторожевой таймер
-     * (вызывается при преднамеренном отключении прокси пользователем).
+     * (вызывается при преднамеренном отключении всех служб пользователем).
      */
     fun cancel(context: Context) {
         cancelImmediateAlarms(context)
@@ -110,28 +137,27 @@ object ProxyResurrectionManager {
     fun onHeartbeatReceived(context: Context) {
         val app = MirrlyApplication.instance
         val prefsManager = app.prefsManager
-        if (!prefsManager.isProxyActive()) {
-            AppLogger.d(TAG, "Watchdog heartbeat: proxy not active in prefs, disarming watchdog")
+        val isProxyActive = prefsManager.isProxyActive()
+        val isVpnActive = prefsManager.isVpnModeEnabled()
+        if (!isProxyActive && !isVpnActive) {
+            AppLogger.d(TAG, "Watchdog heartbeat: neither proxy nor VPN active in prefs, disarming watchdog")
             cancel(context)
             return
         }
 
-        val isVpnActive = prefsManager.isVpnModeEnabled()
-        val isAlive = if (isVpnActive) {
-            MirrlyVpnService.isRunning
-        } else {
-            app.proxyServer.isRunning
+        val isProxyAlive = !isProxyActive || app.proxyServer.isRunning
+        val isVpnRunning = if (VpnEngineBridge.USE_MASQUE_PRIMARY) MasqueVpnService.isRunning else MirrlyVpnService.isRunning
+        val isVpnAlive = !isVpnActive || isVpnRunning
+
+        if (isProxyActive && app.proxyServer.isRunning) {
+            refreshWakeLockIfRunning(context)
         }
 
-        if (isAlive) {
-            AppLogger.d(TAG, "Watchdog heartbeat: service is alive (vpn=$isVpnActive). Refreshing WakeLock...")
-            if (!isVpnActive) {
-                refreshWakeLockIfRunning(context)
-            }
-            // Перепланируем следующий пульс сторожевого таймера
+        if (isProxyAlive && isVpnAlive) {
+            AppLogger.d(TAG, "Watchdog heartbeat: active services alive (proxy=$isProxyActive, vpn=$isVpnActive)")
             scheduleWatchdogHeartbeat(context)
         } else {
-            AppLogger.w(TAG, "Watchdog heartbeat detected DEAD service while active in prefs! Resurrecting now...")
+            AppLogger.w(TAG, "Watchdog heartbeat detected stopped active service (proxyAlive=$isProxyAlive, vpnAlive=$isVpnAlive)! Resurrecting now...")
             resurrectIfNeeded(context, reason = "WatchdogHeartbeat")
             scheduleWatchdogHeartbeat(context)
         }
@@ -332,34 +358,42 @@ object ProxyResurrectionManager {
         val isProxyActive = prefsManager.isProxyActive()
         val isServerRunning = app.proxyServer.isRunning
         val isVpnActive = prefsManager.isVpnModeEnabled()
+        val isVpnRunning = if (VpnEngineBridge.USE_MASQUE_PRIMARY) MasqueVpnService.isRunning else MirrlyVpnService.isRunning
+        val vpnPrep = if (VpnEngineBridge.USE_MASQUE_PRIMARY) MasqueVpnService.prepare(context) else MirrlyVpnService.prepare(context)
+
+        val plan = AutostartPolicy.evaluateResurrection(
+            isProxyActiveInPrefs = isProxyActive,
+            isVpnActiveInPrefs = isVpnActive,
+            isProxyRunning = isServerRunning,
+            isVpnRunning = isVpnRunning,
+            hasVpnPermission = (vpnPrep == null)
+        )
 
         AppLogger.i(
             TAG,
             "resurrectIfNeeded (source=$reason): isProxyActive=$isProxyActive, " +
-                "isServerRunning=$isServerRunning, isVpnActive=$isVpnActive"
+                "isServerRunning=$isServerRunning, isVpnActive=$isVpnActive, isVpnRunning=$isVpnRunning"
         )
 
-        if (!isProxyActive) {
-            AppLogger.d(TAG, "Resurrection skipped: proxy is not marked active in preferences")
-            return
-        }
-
-        if (isVpnActive) {
-            if (MirrlyVpnService.isRunning) {
-                AppLogger.d(TAG, "Resurrection skipped: VPN service is already running")
-                return
-            }
-            if (MirrlyVpnService.prepare(context) == null) {
-                AppLogger.i(TAG, "Resurrecting MirrlyVpnService ($reason)...")
-                MirrlyVpnService.start(context)
+        if (!plan.resurrectProxy && !plan.resurrectVpn) {
+            if (isVpnActive && !isVpnRunning && vpnPrep != null) {
+                AppLogger.w(TAG, "Cannot resurrect VPN service: VPN permission not granted")
             } else {
-                AppLogger.w(TAG, "Cannot resurrect MirrlyVpnService: VPN permission not granted")
+                AppLogger.d(TAG, "Resurrection skipped: active services are already running or stopped intentionally")
             }
             return
         }
 
-        if (isServerRunning) {
-            AppLogger.d(TAG, "Resurrection skipped: proxy server is already running")
+        if (plan.resurrectVpn) {
+            AppLogger.i(TAG, "Resurrecting VPN service ($reason, masque=${VpnEngineBridge.USE_MASQUE_PRIMARY})...")
+            if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                MasqueVpnService.start(context)
+            } else {
+                MirrlyVpnService.start(context)
+            }
+        }
+
+        if (!plan.resurrectProxy) {
             return
         }
 

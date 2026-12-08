@@ -86,6 +86,8 @@ import com.mirrly.tgproxy.ui.theme.staggeredEntrance
 fun SettingsSystemTab(
     autostart: Boolean,
     onAutostartChange: (Boolean) -> Unit,
+    vpnAutostart: Boolean,
+    onVpnAutostartChange: (Boolean) -> Unit,
     timerState: SleepTimerState,
     onLanguageChange: (String) -> Unit,
     onOpenOnboarding: () -> Unit,
@@ -211,6 +213,18 @@ fun SettingsSystemTab(
                     onToggleInfo = onToggleInfo,
                     accentColor = accent,
                     leadingIcon = R.drawable.ic_power
+                )
+                SettingsRowDivider()
+                SettingsSwitchRow(
+                    rowKey = "sys_vpn_autostart",
+                    title = stringResource(R.string.settings_vpn_autostart_title),
+                    inlineDesc = stringResource(R.string.settings_inline_vpn_autostart),
+                    checked = vpnAutostart,
+                    onCheckedChange = onVpnAutostartChange,
+                    expandedInfoKey = expandedInfoKey,
+                    onToggleInfo = onToggleInfo,
+                    accentColor = accent,
+                    leadingIcon = R.drawable.ic_vpn
                 )
                 SettingsRowDivider()
                 val sleepSummary = when {
@@ -432,7 +446,7 @@ fun SettingsSystemTab(
                             onCheckedChange = { checked ->
                                 app.config.isAlarmClockWatchdogEnabled = checked
                                 app.saveConfig()
-                                if (prefs.isProxyActive()) {
+                                if (prefs.isProxyActive() || prefs.isVpnModeEnabled()) {
                                     ProxyResurrectionManager.startWatchdog(context)
                                 }
                             },

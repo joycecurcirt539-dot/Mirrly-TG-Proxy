@@ -1,0 +1,54 @@
+[package]
+name = "usque-transport"
+description = "Cloudflare WARP MASQUE HTTP/3 and HTTP/2 CONNECT-IP transport engine (derived from GeorgeXie2333/usque-app, MIT)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+fault-injection = []
+wireguard = []
+
+[dependencies]
+boring-sys = "=4.22.0"
+brotli-decompressor = "=6.3.1"
+foreign-types = "=0.5.0"
+async-trait.workspace = true
+base64.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+boring = { workspace = true, features = ["pq-experimental"] }
+bytes.workspace = true
+h2.workspace = true
+http.workspace = true
+libc.workspace = true
+p256.workspace = true
+quiche.workspace = true
+rustls.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+socket2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-boring = { workspace = true, features = ["pq-experimental"] }
+tokio-rustls.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+usque-core = { path = "../usque-core" }
+usque-protocol = { path = "../usque-protocol" }
+uuid.workspace = true
+webpki-roots.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59.0", features = ["Win32_Networking_WinSock"] }
+
+[lints]
+workspace = true

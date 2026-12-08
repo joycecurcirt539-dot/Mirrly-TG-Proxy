@@ -7,9 +7,9 @@ $ErrorActionPreference = "SilentlyContinue"
 
 $currentDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 # Resolve project root
-$projectRoot = if (Test-Path "$currentDir\..\..\mirrlyengine") {
+$projectRoot = if (Test-Path "$currentDir\..\..\mirrlyvpn") {
     Resolve-Path "$currentDir\..\.."
-} elseif (Test-Path "$currentDir\mirrlyengine") {
+} elseif (Test-Path "$currentDir\mirrlyvpn") {
     $currentDir
 } else {
     (Get-Location).Path
@@ -21,6 +21,11 @@ Write-Host "Project Root: $projectRoot" -ForegroundColor DarkGray
 Write-Host "=============================================" -ForegroundColor Cyan
 
 Set-Location "$projectRoot"
+
+if (Test-Path "$projectRoot\gradlew.bat") {
+    Write-Host "Stopping Gradle daemon (if running)..." -ForegroundColor DarkGray
+    & "$projectRoot\gradlew.bat" --stop 2>$null | Out-Null
+}
 
 $dirsToRemove = @(
     ".gradle",
@@ -34,8 +39,8 @@ $dirsToRemove = @(
     ".kotlin-rsp",
     "captures",
     ".verify_check",
-    "mirrlyengine/target",
-    "mirrlyvpn/target"
+    "mirrlyvpn/target",
+    "masquevpn/target"
 )
 
 foreach ($dir in $dirsToRemove) {
@@ -46,7 +51,7 @@ foreach ($dir in $dirsToRemove) {
 }
 
 if ($DeepCargoClean) {
-    foreach ($crateCache in @("mirrlyengine", "mirrlyvpn")) {
+    foreach ($crateCache in @("mirrlyengine", "mirrlyvpn", "masquevpn")) {
         $cargoCacheRoot = "$env:USERPROFILE\.cargo\target-cache\$crateCache"
         if (Test-Path $cargoCacheRoot) {
             Write-Host "Removing external Cargo cache: $cargoCacheRoot ..." -ForegroundColor Yellow

@@ -40,7 +40,10 @@ class ProxyForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var updateJob: Job? = null
+    private var startJob: Job? = null
     private var restartJob: Job? = null
+    @Volatile
+    private var isForegroundPromoted: Boolean = false
     private var wakeLockJob: Job? = null
     private var livenessWatchdogJob: Job? = null
     private var trafficPulseJob: Job? = null
@@ -77,17 +80,20 @@ class ProxyForegroundService : Service() {
         const val ACTION_CANCEL_BATTERY_GUARD = "com.mirrly.tgproxy.CANCEL_BATTERY_GUARD"
 
         private const val WAKELOCK_TIMEOUT_MS = 10L * 1000 // 10s переходный вейклок на время старта/хэндшейка
+        private const val EXTRA_STARTED_AS_FOREGROUND = "mirrly_proxy_started_as_foreground"
         private const val TAG = "ProxyForegroundService"
 
         fun restartIfRunning(context: Context) {
             val app = MirrlyApplication.instance
             app.saveConfig()
             if (app.proxyServer.isRunning) {
+                val useFgs = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 val serviceIntent = Intent(context, ProxyForegroundService::class.java).apply {
                     action = ACTION_RESTART
+                    if (useFgs) putExtra(EXTRA_STARTED_AS_FOREGROUND, true)
                 }
                 try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    if (useFgs) {
                         context.startForegroundService(serviceIntent)
                     } else {
                         context.startService(serviceIntent)
@@ -208,19 +214,75 @@ class ProxyForegroundService : Service() {
         }
     }
 
+    private fun promoteToForeground(
+        statusText: String,
+        speedText: String,
+        statusIndicator: ProxyStatusIndicator
+    ) {
+        val notification = NotificationHelper.buildNotification(
+            context = this,
+            statusText = statusText,
+            speedText = speedText,
+            statusIndicator = statusIndicator
+        )
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NotificationHelper.NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(NotificationHelper.NOTIFICATION_ID, notification)
+            }
+            isForegroundPromoted = true
+        } catch (e: Exception) {
+            AppLogger.e(TAG, "Failed to start ForegroundService: ${e.message}")
+        }
+    }
+
+    private fun stopForegroundSafely() {
+        if (!isForegroundPromoted) return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Exception) {
+        } finally {
+            isForegroundPromoted = false
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val app = MirrlyApplication.instance
+        val action = intent?.action
+        val startedAsForeground = intent?.getBooleanExtra(EXTRA_STARTED_AS_FOREGROUND, false) == true
+
+        if (action != ACTION_STOP || startedAsForeground) {
+            val protoLabel = if (app.config.isSocks5Mode) "SOCKS5" else "MTProto"
+            val initialStatusText = getString(R.string.notif_title_template, protoLabel)
+            val initialUplink = resolveProxyUplinkLabel()
+            promoteToForeground(
+                statusText = initialStatusText,
+                speedText = "$initialUplink • ${getString(R.string.status_optimizing_route)}",
+                statusIndicator = ProxyStatusIndicator.YELLOW
+            )
+        }
 
         if (intent == null) {
             if (!app.prefsManager.isProxyActive()) {
                 AppLogger.w(TAG, "Service resurrected by system with null intent, but proxy was not active. Stopping self.")
+                stopForegroundSafely()
                 stopSelf()
                 return START_NOT_STICKY
             }
             AppLogger.i(TAG, "Service resurrected by system after OS kill. Auto-restoring proxy session...")
             isStopping = false
         } else {
-            when (intent.action) {
+            when (action) {
                 ACTION_STOP -> {
                     app.prefsManager.setProxyActive(false)
                     stopProxyService()
@@ -231,8 +293,14 @@ class ProxyForegroundService : Service() {
                     app.prefsManager.setProxyActive(true)
                 }
             ACTION_RESTART -> {
-                if (isStopping) return START_NOT_STICKY
+                if (isStopping) {
+                    stopForegroundSafely()
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
 
+                startJob?.cancel()
+                startJob = null
                 restartJob?.cancel()
                 restartJob = serviceScope.launch {
                     try {
@@ -287,39 +355,18 @@ class ProxyForegroundService : Service() {
     }
 
         batteryGuardDismissedForThreshold = false
-        ProxyResurrectionManager.cancel(this)
-
-        val protoLabel = if (app.config.isSocks5Mode) "SOCKS5" else "MTProto"
-        val initialStatusText = getString(R.string.notif_title_template, protoLabel)
-        val initialUplink = resolveProxyUplinkLabel()
-        val notification = NotificationHelper.buildNotification(
-            context = this,
-            statusText = initialStatusText,
-            speedText = "$initialUplink • ${getString(R.string.status_optimizing_route)}",
-            statusIndicator = ProxyStatusIndicator.YELLOW
-        )
-
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                startForeground(
-                    NotificationHelper.NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                )
-            } else {
-                startForeground(NotificationHelper.NOTIFICATION_ID, notification)
-            }
-        } catch (e: Exception) {
-            AppLogger.e("ProxyForegroundService", "Failed to start ForegroundService: ${e.message}")
-        }
-
+        ProxyResurrectionManager.cancelImmediateResurrection(this)
 
         acquireWakeLock()
 
         val server = app.proxyServer
 
         if (!server.isRunning) {
-            serviceScope.launch(Dispatchers.IO) {
+            if (startJob?.isActive == true) {
+                AppLogger.d(TAG, "Proxy startup already in progress, skipping duplicate start")
+                return START_REDELIVER_INTENT
+            }
+            startJob = serviceScope.launch(Dispatchers.IO) {
                 app.prefsManager.restoreUserPrimaryWorkerIfNeeded()
 
 
@@ -400,7 +447,7 @@ class ProxyForegroundService : Service() {
     private suspend fun handleProxyStartFailure(app: MirrlyApplication, server: LocalProxyServer) {
         val failure = server.lastStartFailure.value
         app.prefsManager.setProxyActive(false)
-        ProxyResurrectionManager.cancel(this)
+        ProxyResurrectionManager.cancelIfNoActiveServices(this)
 
         if (failure?.kind == StartFailureKind.ADDR_IN_USE) {
             val report = PortConflictMonitor.reportRuntimeConflict(
@@ -860,12 +907,14 @@ class ProxyForegroundService : Service() {
     private fun stopProxyService() {
         if (isStopping) return
         isStopping = true
-        ProxyResurrectionManager.cancel(this)
         MirrlyApplication.instance.prefsManager.setProxyActive(false)
+        ProxyResurrectionManager.cancelIfNoActiveServices(this)
         stopLivenessWatchdog()
 
         tuneWarpJob?.cancel()
         tuneWarpJob = null
+        startJob?.cancel()
+        startJob = null
         restartJob?.cancel()
         restartJob = null
 
@@ -879,7 +928,7 @@ class ProxyForegroundService : Service() {
         SleepTimerManager.cancelTimer(this)
         cancelBatteryGuardCountdown(userDismissed = false)
         batteryGuardDismissedForThreshold = false
-        ProxyResurrectionManager.cancel(this)
+        ProxyResurrectionManager.cancelImmediateResurrection(this)
         WorkerFailoverManager.stopRecoveryWatchdog()
         networkObserver?.stop()
         networkObserver = null
@@ -887,14 +936,7 @@ class ProxyForegroundService : Service() {
         wakeLockJob = null
         releaseWakeLock()
 
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } else {
-                @Suppress("DEPRECATION")
-                stopForeground(true)
-            }
-        } catch (_: Exception) {}
+        stopForegroundSafely()
         NotificationHelper.cancelProxyNotifications(this)
 
         serviceScope.launch {
@@ -1060,7 +1102,7 @@ class ProxyForegroundService : Service() {
                 cancelBatteryGuardCountdown(userDismissed = false)
             }
             batteryGuardDismissedForThreshold = false
-        ProxyResurrectionManager.cancel(this)
+        ProxyResurrectionManager.cancelImmediateResurrection(this)
             return
         }
 
@@ -1072,7 +1114,7 @@ class ProxyForegroundService : Service() {
                 cancelBatteryGuardCountdown(userDismissed = false)
             }
             batteryGuardDismissedForThreshold = false
-        ProxyResurrectionManager.cancel(this)
+        ProxyResurrectionManager.cancelImmediateResurrection(this)
             return
         }
 
@@ -1221,8 +1263,11 @@ class ProxyForegroundService : Service() {
         PredictivePreWarmManager.stop(this)
 
         // Cancel background service jobs and hardware locks
+        isForegroundPromoted = false
         tuneWarpJob?.cancel()
         tuneWarpJob = null
+        startJob?.cancel()
+        startJob = null
         restartJob?.cancel()
         restartJob = null
         updateJob?.cancel()
@@ -1242,7 +1287,7 @@ class ProxyForegroundService : Service() {
         // we DO NOT invoke stopProxyService() or cancel notifications, which allows
         // the system to resurrect the service cleanly via START_REDELIVER_INTENT.
         if (isStopping) {
-            ProxyResurrectionManager.cancel(this)
+            ProxyResurrectionManager.cancelIfNoActiveServices(this)
             NotificationHelper.cancelProxyNotifications(this)
             MirrlyBridgeReceiver.broadcastStatus(this)
         } else {

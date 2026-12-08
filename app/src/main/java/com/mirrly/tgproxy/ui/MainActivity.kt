@@ -472,18 +472,10 @@ class MainActivity : ComponentActivity() {
                 var globalTouchPoint by remember { mutableStateOf<Offset?>(null) }
                 var isVpnTabActive by remember { mutableStateOf(false) }
                 var onboardingInitialStep by rememberSaveable {
-                    mutableIntStateOf(
-                        if (!app.prefsManager.hasSeenOnboarding()) 0 else ONBOARDING_STEP_BACKGROUND
-                    )
+                    mutableIntStateOf(0)
                 }
                 var showOnboarding by rememberSaveable {
-                    mutableStateOf(
-                        !app.prefsManager.hasSeenOnboarding() ||
-                            (
-                                !app.prefsManager.hasCompletedBackgroundOnboarding() &&
-                                    !com.mirrly.tgproxy.service.OemAutostartHelper.isIgnoringBatteryOptimizations(applicationContext)
-                                )
-                    )
+                    mutableStateOf(!app.prefsManager.hasSeenOnboarding())
                 }
                 var showAiChat by rememberSaveable { mutableStateOf(false) }
                 var aiChatInitialPrompt by rememberSaveable { mutableStateOf<String?>(null) }
@@ -491,7 +483,7 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(showOnboarding) {
                     if (!showOnboarding) {
                         withContext(Dispatchers.IO) {
-                            if (!app.config.autostartOnBoot || app.prefsManager.isVpnModeEnabled()) {
+                            if (!app.config.autostartOnBoot) {
                                 com.mirrly.tgproxy.service.PortConflictMonitor.checkOnAppStartup(applicationContext)
                             }
                         }

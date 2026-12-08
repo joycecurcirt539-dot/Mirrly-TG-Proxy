@@ -213,7 +213,11 @@ else
     ABIS_TO_BUILD=("arm64-v8a" "armeabi-v7a" "x86" "x86_64")
 fi
 
-CRATES=("mirrlyvpn")
+if [ -z "${ANDROID_NDK_HOME:-}" ]; then
+    export ANDROID_NDK_HOME="${NDK_HOME:-${ANDROID_NDK_ROOT:-${NDK_DIR:-}}}"
+fi
+
+CRATES=("mirrlyvpn" "masquevpn")
 for crate in "${CRATES[@]}"; do
     if [ ! -f "$PROJECT_ROOT/$crate/Cargo.toml" ]; then
         echo "ERROR: Crate Cargo.toml not found: $PROJECT_ROOT/$crate/Cargo.toml" >&2

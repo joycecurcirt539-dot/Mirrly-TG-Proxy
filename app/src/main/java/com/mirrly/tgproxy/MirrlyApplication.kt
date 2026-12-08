@@ -47,6 +47,14 @@ class MirrlyApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        com.mirrly.tgproxy.core.AppLogger.platformLogSink = { level, tag, msg ->
+            when (level) {
+                com.mirrly.tgproxy.core.LogLevel.DEBUG -> android.util.Log.d(tag, msg)
+                com.mirrly.tgproxy.core.LogLevel.INFO -> android.util.Log.i(tag, msg)
+                com.mirrly.tgproxy.core.LogLevel.WARN -> android.util.Log.w(tag, msg)
+                com.mirrly.tgproxy.core.LogLevel.ERROR -> android.util.Log.e(tag, msg)
+            }
+        }
         com.mirrly.tgproxy.service.crash.CrashReportManager.init(this)
         prefsManager = PreferencesManager(this)
         prefsManager.syncLogSettingsToAppLogger()

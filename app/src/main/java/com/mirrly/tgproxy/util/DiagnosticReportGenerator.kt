@@ -18,9 +18,14 @@ import com.mirrly.tgproxy.BuildConfig
 import com.mirrly.tgproxy.MirrlyApplication
 import com.mirrly.tgproxy.core.FailureType
 import com.mirrly.tgproxy.core.NativeProxy
+import com.mirrly.tgproxy.core.ProxyMode
 import com.mirrly.tgproxy.core.VpnSocketProtector
 import com.mirrly.tgproxy.service.MirrlyVpnService
 import com.mirrly.tgproxy.service.WorkerFailoverManager
+import com.mirrly.tgproxy.service.masque.MasqueIdentityStore
+import com.mirrly.tgproxy.service.masque.MasquePreferences
+import com.mirrly.tgproxy.service.masque.MasqueVpnService
+import com.mirrly.tgproxy.service.masque.VpnEngineBridge
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -164,36 +169,7 @@ object DiagnosticReportGenerator {
             }
             sb.append("\n")
 
-            val vpnStatus = MirrlyVpnService.vpnStatus.value
-            val isVpnActive = MirrlyVpnService.isRunning
-            val vpnJsonStr = if (isVpnActive || NativeProxy.isVpnStarted) NativeProxy.getVpnStatusJson() else null
-            val vpnJson = try { if (vpnJsonStr != null) JSONObject(vpnJsonStr) else null } catch (_: Exception) { null }
-            val isNativeRunning = vpnJson?.optBoolean("is_running", false) ?: false
-
-            sb.append("#### 7. Диагностика VPN и TUN-слоя (L3 Engine)\n")
-            sb.append("- **VPN Service**: `").append(if (isVpnActive) "АКТИВЕН (Uptime: ${vpnStatus.uptimeMs / 1000} сек)" else "ОСТАНОВЛЕН").append("`\n")
-            sb.append("- **Аплинк VPN**: `").append(config.vpnUplinkMode.displayName).append("`\n")
-            sb.append("- **VPN TLS (DoT :853 / :443)**: `").append(if (config.isVpnTlsEnabled) "ВКЛЮЧЕН" else "ОТКЛЮЧЕН").append("`\n")
-            sb.append("- **TUN-интерфейс**: `").append(if (isVpnActive) "ESTABLISHED (MTU 1280, блокирующий I/O)" else "НЕ СОЗДАН").append("`\n")
-            sb.append("- **IPv4 маршрутизация**: `0.0.0.0/0 (без loopback 127.0.0.0/8) -> TUN (${config.warpClientIpv4})`\n")
-            val ipv6Desc = when {
-                config.warpClientIpv6.isNotBlank() -> "::/0 -> TUN (${config.warpClientIpv6}/128, утечки блокируются)"
-                config.vpnBlockIpv6Leaks -> "::/0 -> TUN (Защита от утечек активна)"
-                else -> "ОТКЛЮЧЕНО"
-            }
-            sb.append("- **IPv6 маршрутизация**: `").append(ipv6Desc).append("`\n")
-            sb.append("- **DNS-режим VPN**: `").append(config.vpnDnsMode.displayName)
-                .append(" (Серверы: ").append(config.getEffectiveVpnDnsIpv4().joinToString(", ")).append(")`\n")
-            sb.append("- **Защита сокетов (protect)**: `")
-                .append(if (VpnSocketProtector.isRegistered()) "АКТИВНА (петли маршрутизации исключены)" else "НЕАКТИВНА").append("`\n")
-            sb.append("- **Нативное ядро (Rust L3)**: `")
-                .append(if (isNativeRunning) "RUNNING" else if (isVpnActive) "ОШИБКА / ЗАВЕРШЕНО" else "ОСТАНОВЛЕНО").append("`\n")
-            sb.append("- **Трафик туннеля**: `↓ ").append(formatBytes(vpnStatus.bytesIn))
-                .append(" • ↑ ").append(formatBytes(vpnStatus.bytesOut))
-                .append(" (пакетов: ").append(vpnStatus.activeTcpFlows + vpnStatus.activeUdpSessions).append(")`\n\n")
-
-            sb.append("---\n")
-            sb.append("*Отчёт сформирован модулем DiagnosticReportGenerator. Все личные идентификаторы и пароли очищены.*")
+        appendVpnDiagnostics(sb, isRussian = true, context = context, config = config)
         } else {
             sb.append("### Mirrly TG Proxy — Diagnostic Report\n")
             sb.append("Generated at: `").append(timestamp).append("`\n\n")
@@ -260,39 +236,100 @@ object DiagnosticReportGenerator {
             }
             sb.append("\n")
 
+            appendVpnDiagnostics(sb, isRussian = false, context = context, config = config)
+        }
+
+        return sb.toString()
+    }
+
+    private fun appendVpnDiagnostics(
+        sb: StringBuilder,
+        isRussian: Boolean,
+        context: Context,
+        config: com.mirrly.tgproxy.core.ProxyConfig
+    ) {
+        if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+            val masqueState = MasqueVpnService.vpnState.value
+            val masqueStatus = MasqueVpnService.vpnStatus.value
+            val masquePrefs = MasquePreferences.getInstance(context)
+            sb.append(if (isRussian) "#### 7. Диагностика VPN и TUN-слоя (WARP MASQUE)\n" else "#### 7. VPN and TUN Layer Diagnostics (WARP MASQUE)\n")
+            sb.append("- **VPN Engine**: `WARP MASQUE (Cloudflare CONNECT-IP)`\n")
+            sb.append("- **MASQUE State**: `").append(masqueState.name)
+                .append("` (transport: `").append(masqueStatus.transport.ifBlank { masquePrefs.getTransportPolicy() })
+                .append("`, family: `").append(masqueStatus.endpointFamily.ifBlank { "auto" })
+                .append("`)\n")
+            sb.append("- **TLS Fingerprint / CC**: `")
+                .append(if (masquePrefs.isChromeFingerprintEnabled()) "chrome155" else "default")
+                .append("` / `").append(masquePrefs.getCongestionControl()).append("`\n")
+            sb.append("- **Tunnel Identity**: `")
+                .append(if (MasqueIdentityStore.hasIdentity(context)) "ENROLLED (" + masqueStatus.entitlement + ")" else "NONE")
+                .append("`\n")
+            sb.append("- **Tunnel Traffic**: `↓ ").append(formatBytes(masqueStatus.rxBytes))
+                .append(" • ↑ ").append(formatBytes(masqueStatus.txBytes))
+                .append("` (reconnects: ").append(masqueStatus.reconnectCount)
+                .append(masqueStatus.errorCode?.let { ", lastError=$it" }.orEmpty())
+                .append(")\n\n")
+        } else {
             val vpnStatus = MirrlyVpnService.vpnStatus.value
             val isVpnActive = MirrlyVpnService.isRunning
             val vpnJsonStr = if (isVpnActive || NativeProxy.isVpnStarted) NativeProxy.getVpnStatusJson() else null
             val vpnJson = try { if (vpnJsonStr != null) JSONObject(vpnJsonStr) else null } catch (_: Exception) { null }
             val isNativeRunning = vpnJson?.optBoolean("is_running", false) ?: false
 
-            sb.append("#### 7. VPN and TUN Layer Diagnostics (L3 Engine)\n")
-            sb.append("- **VPN Service**: `").append(if (isVpnActive) "ACTIVE (Uptime: ${vpnStatus.uptimeMs / 1000} sec)" else "STOPPED").append("`\n")
-            sb.append("- **VPN Uplink**: `").append(config.vpnUplinkMode.displayName).append("`\n")
-            sb.append("- **VPN TLS (DoT :853 / :443)**: `").append(if (config.isVpnTlsEnabled) "ENABLED" else "DISABLED").append("`\n")
-            sb.append("- **TUN Interface**: `").append(if (isVpnActive) "ESTABLISHED (MTU 1280, blocking I/O)" else "NOT CREATED").append("`\n")
-            sb.append("- **IPv4 Routing**: `0.0.0.0/0 (excluding 127.0.0.0/8 loopback) -> TUN (${config.warpClientIpv4})`\n")
-            val ipv6DescEn = when {
-                config.warpClientIpv6.isNotBlank() -> "::/0 -> TUN (${config.warpClientIpv6}/128, leak protection active)"
-                config.vpnBlockIpv6Leaks -> "::/0 -> TUN (Leak protection active)"
-                else -> "DISABLED"
+            if (isRussian) {
+                sb.append("#### 7. Диагностика VPN и TUN-слоя (L3 Engine)\n")
+                sb.append("- **VPN Service**: `").append(if (isVpnActive) "АКТИВЕН (Uptime: ${vpnStatus.uptimeMs / 1000} сек)" else "ОСТАНОВЛЕН").append("`\n")
+                sb.append("- **Аплинк VPN**: `").append(config.vpnUplinkMode.displayName).append("`\n")
+                sb.append("- **VPN TLS (DoT :853 / :443)**: `").append(if (config.isVpnTlsEnabled) "ВКЛЮЧЕН" else "ОТКЛЮЧЕН").append("`\n")
+                sb.append("- **TUN-интерфейс**: `").append(if (isVpnActive) "ESTABLISHED (MTU 1280, блокирующий I/O)" else "НЕ СОЗДАН").append("`\n")
+                sb.append("- **IPv4 маршрутизация**: `0.0.0.0/0 (без loopback 127.0.0.0/8) -> TUN (${config.warpClientIpv4})`\n")
+                val ipv6Desc = when {
+                    config.warpClientIpv6.isNotBlank() -> "::/0 -> TUN (${config.warpClientIpv6}/128, утечки блокируются)"
+                    config.vpnBlockIpv6Leaks -> "::/0 -> TUN (Защита от утечек активна)"
+                    else -> "ОТКЛЮЧЕНО"
+                }
+                sb.append("- **IPv6 маршрутизация**: `").append(ipv6Desc).append("`\n")
+                sb.append("- **DNS-режим VPN**: `").append(config.vpnDnsMode.displayName)
+                    .append(" (Серверы: ").append(config.getEffectiveVpnDnsIpv4().joinToString(", ")).append(")`\n")
+                sb.append("- **Защита сокетов (protect)**: `")
+                    .append(if (VpnSocketProtector.isRegistered()) "АКТИВНА (петли маршрутизации исключены)" else "НЕАКТИВНА").append("`\n")
+                sb.append("- **Нативное ядро (Rust L3)**: `")
+                    .append(if (isNativeRunning) "RUNNING" else if (isVpnActive) "ОШИБКА / ЗАВЕРШЕНО" else "ОСТАНОВЛЕНО").append("`\n")
+                sb.append("- **Трафик туннеля**: `↓ ").append(formatBytes(vpnStatus.bytesIn))
+                    .append(" • ↑ ").append(formatBytes(vpnStatus.bytesOut))
+                    .append(" (пакетов: ").append(vpnStatus.activeTcpFlows + vpnStatus.activeUdpSessions).append(")`\n\n")
+            } else {
+                sb.append("#### 7. VPN and TUN Layer Diagnostics (L3 Engine)\n")
+                sb.append("- **VPN Service**: `").append(if (isVpnActive) "ACTIVE (Uptime: ${vpnStatus.uptimeMs / 1000} sec)" else "STOPPED").append("`\n")
+                sb.append("- **VPN Uplink**: `").append(config.vpnUplinkMode.displayName).append("`\n")
+                sb.append("- **VPN TLS (DoT :853 / :443)**: `").append(if (config.isVpnTlsEnabled) "ENABLED" else "DISABLED").append("`\n")
+                sb.append("- **TUN Interface**: `").append(if (isVpnActive) "ESTABLISHED (MTU 1280, blocking I/O)" else "NOT CREATED").append("`\n")
+                sb.append("- **IPv4 Routing**: `0.0.0.0/0 (excluding 127.0.0.0/8 loopback) -> TUN (${config.warpClientIpv4})`\n")
+                val ipv6DescEn = when {
+                    config.warpClientIpv6.isNotBlank() -> "::/0 -> TUN (${config.warpClientIpv6}/128, leak protection active)"
+                    config.vpnBlockIpv6Leaks -> "::/0 -> TUN (Leak protection active)"
+                    else -> "DISABLED"
+                }
+                sb.append("- **IPv6 Routing**: `").append(ipv6DescEn).append("`\n")
+                sb.append("- **VPN DNS**: `").append(config.vpnDnsMode.displayName)
+                    .append(" (Resolvers: ").append(config.getEffectiveVpnDnsIpv4().joinToString(", ")).append(")`\n")
+                sb.append("- **Socket Protection (protect)**: `")
+                    .append(if (VpnSocketProtector.isRegistered()) "ACTIVE (routing loops prevented)" else "INACTIVE").append("`\n")
+                sb.append("- **Native Engine (Rust L3)**: `")
+                    .append(if (isNativeRunning) "RUNNING" else if (isVpnActive) "FAILED / EXITED" else "STOPPED").append("`\n")
+                sb.append("- **Tunnel Traffic**: `↓ ").append(formatBytes(vpnStatus.bytesIn))
+                    .append(" • ↑ ").append(formatBytes(vpnStatus.bytesOut))
+                    .append(" (packets: ").append(vpnStatus.activeTcpFlows + vpnStatus.activeUdpSessions).append(")`\n\n")
             }
-            sb.append("- **IPv6 Routing**: `").append(ipv6DescEn).append("`\n")
-            sb.append("- **VPN DNS**: `").append(config.vpnDnsMode.displayName)
-                .append(" (Resolvers: ").append(config.getEffectiveVpnDnsIpv4().joinToString(", ")).append(")`\n")
-            sb.append("- **Socket Protection (protect)**: `")
-                .append(if (VpnSocketProtector.isRegistered()) "ACTIVE (routing loops prevented)" else "INACTIVE").append("`\n")
-            sb.append("- **Native Engine (Rust L3)**: `")
-                .append(if (isNativeRunning) "RUNNING" else if (isVpnActive) "FAILED / EXITED" else "STOPPED").append("`\n")
-            sb.append("- **Tunnel Traffic**: `↓ ").append(formatBytes(vpnStatus.bytesIn))
-                .append(" • ↑ ").append(formatBytes(vpnStatus.bytesOut))
-                .append(" (packets: ").append(vpnStatus.activeTcpFlows + vpnStatus.activeUdpSessions).append(")`\n\n")
-
-            sb.append("---\n")
-            sb.append("*Report generated by DiagnosticReportGenerator. All personal identifiers and credentials have been sanitized.*")
         }
-
-        return sb.toString()
+        sb.append("---\n")
+        sb.append(
+            if (isRussian) {
+                "*Отчёт сформирован модулем DiagnosticReportGenerator. Все личные идентификаторы и пароли очищены.*"
+            } else {
+                "*Report generated by DiagnosticReportGenerator. All personal identifiers and credentials have been sanitized.*"
+            }
+        )
     }
 
     private fun formatBytes(bytes: Long): String {

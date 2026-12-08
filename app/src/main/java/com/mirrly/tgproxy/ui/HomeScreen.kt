@@ -106,6 +106,11 @@ import com.mirrly.tgproxy.core.ReleaseInfo
 import com.mirrly.tgproxy.core.UpdateChecker
 import com.mirrly.tgproxy.service.ProxyForegroundService
 import com.mirrly.tgproxy.service.humanBytes
+import com.mirrly.tgproxy.service.masque.MasquePreferences
+import com.mirrly.tgproxy.service.masque.MasqueVpnService
+import com.mirrly.tgproxy.service.masque.VpnEngineBridge
+import com.mirrly.tgproxy.ui.masque.MasqueAccountSheet
+import com.mirrly.tgproxy.ui.masque.MasqueVpnHomePanel
 import com.mirrly.tgproxy.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -226,17 +231,74 @@ fun HomeScreen(
     var showVpnDnsDialog by rememberSaveable { mutableStateOf(false) }
     var showSplitTunnelAppsDialog by rememberSaveable { mutableStateOf(false) }
     var showUplinkSwitcherSheet by rememberSaveable { mutableStateOf(false) }
-    val vpnSplitTunnelPackages by app.prefsManager.vpnSplitTunnelPackagesFlow.collectAsState()
+    var showMasqueAccountSheet by rememberSaveable { mutableStateOf(false) }
+    val masquePrefs = remember { MasquePreferences.getInstance(context) }
+    val masqueSplitPackages by masquePrefs.splitTunnelPackagesFlow.collectAsState()
+    val legacySplitTunnelPackages by app.prefsManager.vpnSplitTunnelPackagesFlow.collectAsState()
+    val vpnSplitTunnelPackages = if (VpnEngineBridge.USE_MASQUE_PRIMARY) masqueSplitPackages else legacySplitTunnelPackages
 
-    val vpnState by com.mirrly.tgproxy.service.MirrlyVpnService.vpnState.collectAsState()
+    val legacyVpnState by com.mirrly.tgproxy.service.MirrlyVpnService.vpnState.collectAsState()
     val vpnStatus by com.mirrly.tgproxy.service.MirrlyVpnService.vpnStatus.collectAsState()
+    val masqueState by MasqueVpnService.vpnState.collectAsState()
+    val masqueStatus by MasqueVpnService.vpnStatus.collectAsState()
+    val vpnState = if (VpnEngineBridge.USE_MASQUE_PRIMARY) masqueState else legacyVpnState
+    var lastDisconnectClickMs by remember { mutableLongStateOf(0L) }
     val vpnLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK) {
-            com.mirrly.tgproxy.service.MirrlyVpnService.start(context)
+            if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                MasqueVpnService.start(context)
+            } else {
+                com.mirrly.tgproxy.service.MirrlyVpnService.start(context)
+            }
         } else {
             Toast.makeText(context, context.getString(R.string.vpn_permission_denied), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun handleVpnPrimaryAction(forceDisconnectLabel: String) {
+        if (vpnState == VpnUiState.DISCONNECTING) {
+            val now = System.currentTimeMillis()
+            if (now - lastDisconnectClickMs < 1200L) {
+                AppLogger.d("HomeScreen", "VPN is currently disconnecting, ignoring $forceDisconnectLabel")
+                return
+            }
+            AppLogger.w("HomeScreen", "VPN is disconnecting for >1.2s, force triggering stop ($forceDisconnectLabel)")
+            lastDisconnectClickMs = now
+            if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                MasqueVpnService.stop(context)
+            } else {
+                com.mirrly.tgproxy.service.MirrlyVpnService.stop(context)
+            }
+            return
+        }
+        if (vpnState == VpnUiState.CONNECTED || vpnState == VpnUiState.CONNECTING) {
+            lastDisconnectClickMs = System.currentTimeMillis()
+            if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                MasqueVpnService.stop(context)
+            } else {
+                com.mirrly.tgproxy.service.MirrlyVpnService.stop(context)
+            }
+        } else {
+            if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                val prepareIntent = MasqueVpnService.prepare(context)
+                if (prepareIntent != null) {
+                    vpnLauncher.launch(prepareIntent)
+                } else {
+                    MasqueVpnService.start(context)
+                }
+            } else {
+                if (app.warpProfileManager.getAllProfiles().isEmpty()) {
+                    app.warpProfileManager.ensureDefaultProfile()
+                }
+                val prepareIntent = com.mirrly.tgproxy.service.MirrlyVpnService.prepare(context)
+                if (prepareIntent != null) {
+                    vpnLauncher.launch(prepareIntent)
+                } else {
+                    com.mirrly.tgproxy.service.MirrlyVpnService.start(context)
+                }
+            }
         }
     }
 
@@ -290,57 +352,68 @@ fun HomeScreen(
 
     var pendingState by remember { mutableStateOf<ProxyUiState?>(null) }
     var lastPowerClickMs by remember { mutableLongStateOf(0L) }
-    var lastDisconnectClickMs by remember { mutableLongStateOf(0L) }
 
     var hasTriggeredAutostart by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        if (!hasTriggeredAutostart && app.config.autostartOnBoot) {
+        if (!hasTriggeredAutostart) {
             hasTriggeredAutostart = true
             val isProxyRunning = server.isRunning
-            val isVpnRunning = com.mirrly.tgproxy.service.MirrlyVpnService.isRunning
+            val isVpnRunning = if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                MasqueVpnService.isRunning
+            } else {
+                com.mirrly.tgproxy.service.MirrlyVpnService.isRunning
+            }
+            val isSocks5WorkerMissing = app.config.isSocks5WorkerMissing(
+                app.prefsManager.getActiveWorker(com.mirrly.tgproxy.core.ProxyMode.SOCKS5).domain
+            )
+            val vpnPrepareIntent = if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                MasqueVpnService.prepare(context)
+            } else {
+                com.mirrly.tgproxy.service.MirrlyVpnService.prepare(context)
+            }
 
-            if (!isProxyRunning && !isVpnRunning) {
-                com.mirrly.tgproxy.core.AppLogger.i("HomeScreen", "Autostart: launching proxy on app entry...")
-                if (activeTab == HomeScreenTab.VPN || app.prefsManager.isVpnModeEnabled()) {
-                    val prepareIntent = com.mirrly.tgproxy.service.MirrlyVpnService.prepare(context)
-                    if (prepareIntent == null) {
-                        com.mirrly.tgproxy.service.MirrlyVpnService.start(context)
-                    } else {
-                        com.mirrly.tgproxy.core.AppLogger.w("HomeScreen", "Autostart VPN deferred: permission confirmation required")
-                    }
-                } else if (activeTab == HomeScreenTab.SOCKS5 || app.config.isSocks5Mode) {
-                    pendingState = ProxyUiState.CONNECTING
-                    val serviceIntent = Intent(context, ProxyForegroundService::class.java).apply {
-                        action = ProxyForegroundService.ACTION_START
-                    }
-                    try {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            context.startForegroundService(serviceIntent)
-                        } else {
-                            context.startService(serviceIntent)
-                        }
-                    } catch (e: Exception) {
-                        pendingState = null
-                        com.mirrly.tgproxy.core.AppLogger.e("HomeScreen", "Autostart SOCKS5 failed: ${e.message}")
-                    }
-                } else {
-                    // MTProto mode
-                    pendingState = ProxyUiState.CONNECTING
-                    val serviceIntent = Intent(context, ProxyForegroundService::class.java).apply {
-                        action = ProxyForegroundService.ACTION_START
-                    }
-                    try {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            context.startForegroundService(serviceIntent)
-                        } else {
-                            context.startService(serviceIntent)
-                        }
-                    } catch (e: Exception) {
-                        pendingState = null
-                        com.mirrly.tgproxy.core.AppLogger.e("HomeScreen", "Autostart MTProto failed: ${e.message}")
-                    }
+            val plan = com.mirrly.tgproxy.core.AutostartPolicy.evaluateStartup(
+                proxyAutostartEnabled = app.config.autostartOnBoot,
+                vpnAutostartEnabled = app.config.vpnAutostartOnBoot,
+                isProxyRunning = isProxyRunning,
+                isVpnRunning = isVpnRunning,
+                isSocks5WorkerMissing = isSocks5WorkerMissing,
+                hasVpnPermission = (vpnPrepareIntent == null)
+            )
+
+            if (plan.socks5WorkerMissing) {
+                com.mirrly.tgproxy.core.AppLogger.w("HomeScreen", "Autostart proxy skipped: personal SOCKS5 worker is missing")
+            } else if (plan.startProxy) {
+                com.mirrly.tgproxy.core.AppLogger.i("HomeScreen", "Autostart: launching proxy (${app.config.proxyMode.name}) on app entry...")
+                pendingState = ProxyUiState.CONNECTING
+                val serviceIntent = Intent(context, ProxyForegroundService::class.java).apply {
+                    action = ProxyForegroundService.ACTION_START
                 }
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        context.startForegroundService(serviceIntent)
+                    } else {
+                        context.startService(serviceIntent)
+                    }
+                } catch (e: Exception) {
+                    pendingState = null
+                    com.mirrly.tgproxy.core.AppLogger.e("HomeScreen", "Autostart proxy (${app.config.proxyMode.name}) failed: ${e.message}")
+                }
+            }
+
+            if (plan.startVpn) {
+                com.mirrly.tgproxy.core.AppLogger.i("HomeScreen", "Autostart VPN: launching VPN on app entry...")
+                if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                    MasqueVpnService.start(context)
+                } else {
+                    if (app.warpProfileManager.getAllProfiles().isEmpty()) {
+                        app.warpProfileManager.ensureDefaultProfile()
+                    }
+                    com.mirrly.tgproxy.service.MirrlyVpnService.start(context)
+                }
+            } else if (plan.vpnPermissionMissing) {
+                com.mirrly.tgproxy.core.AppLogger.w("HomeScreen", "Autostart VPN deferred: permission confirmation required")
             }
         }
     }
@@ -480,7 +553,10 @@ fun HomeScreen(
     val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(activeTab) {
-        if (activeTab == HomeScreenTab.VPN && !app.prefsManager.hasSeenVpnOnboarding()) {
+        if (!VpnEngineBridge.USE_MASQUE_PRIMARY &&
+            activeTab == HomeScreenTab.VPN &&
+            !app.prefsManager.hasSeenVpnOnboarding()
+        ) {
             showVpnOnboardingDialog = true
         }
     }
@@ -843,7 +919,11 @@ fun HomeScreen(
                     warpProfile = warpProfile,
                     onOpenUplinkState = { showUplinkStateDialog = true },
                     onOpenVpnInfo = {
-                        showVpnServerSelectorSheet = true
+                        if (com.mirrly.tgproxy.service.masque.VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                            showMasqueAccountSheet = true
+                        } else {
+                            showVpnServerSelectorSheet = true
+                        }
                     },
                     useWorkerMtproto = useWorkerMtproto,
                     socks5UplinkMode = socks5UplinkMode,
@@ -1194,30 +1274,7 @@ fun HomeScreen(
                                     lastPowerClickMs = now
 
                                     HapticHelper.performTapClick(context)
-                                    if (vpnState == VpnUiState.DISCONNECTING) {
-                                        if (now - lastDisconnectClickMs < 1200L) {
-                                            AppLogger.d("HomeScreen", "VPN is currently disconnecting, ignoring click")
-                                            return@clickable
-                                        }
-                                        AppLogger.w("HomeScreen", "VPN is disconnecting for >1.2s, force triggering stop")
-                                        lastDisconnectClickMs = now
-                                        com.mirrly.tgproxy.service.MirrlyVpnService.stop(context)
-                                        return@clickable
-                                    }
-                                    if (vpnState == VpnUiState.CONNECTED || vpnState == VpnUiState.CONNECTING) {
-                                        lastDisconnectClickMs = now
-                                        com.mirrly.tgproxy.service.MirrlyVpnService.stop(context)
-                                    } else {
-                                        if (app.warpProfileManager.getAllProfiles().isEmpty()) {
-                                            app.warpProfileManager.ensureDefaultProfile()
-                                        }
-                                        val prepareIntent = com.mirrly.tgproxy.service.MirrlyVpnService.prepare(context)
-                                        if (prepareIntent != null) {
-                                            vpnLauncher.launch(prepareIntent)
-                                        } else {
-                                            com.mirrly.tgproxy.service.MirrlyVpnService.start(context)
-                                        }
-                                    }
+                                    handleVpnPrimaryAction("orb click")
                                     return@clickable
                                 }
                                 if (pendingState != null || isSwitching) return@clickable
@@ -1320,30 +1377,7 @@ fun HomeScreen(
                                     lastPowerClickMs = now
 
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    if (vpnState == VpnUiState.DISCONNECTING) {
-                                        if (now - lastDisconnectClickMs < 1200L) {
-                                            AppLogger.d("HomeScreen", "VPN is currently disconnecting, ignoring badge click")
-                                            return@springPress
-                                        }
-                                        AppLogger.w("HomeScreen", "VPN is disconnecting for >1.2s, force triggering stop from badge")
-                                        lastDisconnectClickMs = now
-                                        com.mirrly.tgproxy.service.MirrlyVpnService.stop(context)
-                                        return@springPress
-                                    }
-                                    if (vpnState == VpnUiState.CONNECTED || vpnState == VpnUiState.CONNECTING) {
-                                        lastDisconnectClickMs = now
-                                        com.mirrly.tgproxy.service.MirrlyVpnService.stop(context)
-                                    } else {
-                                        if (app.warpProfileManager.getAllProfiles().isEmpty()) {
-                                            app.warpProfileManager.ensureDefaultProfile()
-                                        }
-                                        val prepareIntent = com.mirrly.tgproxy.service.MirrlyVpnService.prepare(context)
-                                        if (prepareIntent != null) {
-                                            vpnLauncher.launch(prepareIntent)
-                                        } else {
-                                            com.mirrly.tgproxy.service.MirrlyVpnService.start(context)
-                                        }
-                                    }
+                                    handleVpnPrimaryAction("badge click")
                                 })
                             ) {
                                 Row(
@@ -1384,8 +1418,13 @@ fun HomeScreen(
                                                 .background(effectivePageVpnColors.primary.copy(alpha = 0.35f))
                                         )
 
+                                        val displayedUptimeMs = if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                                            masqueStatus.uptimeMs
+                                        } else {
+                                            vpnStatus.uptimeMs
+                                        }
                                         RollingNumberText(
-                                            text = formatUptime(vpnStatus.uptimeMs / 1000L),
+                                            text = formatUptime(displayedUptimeMs / 1000L),
                                             color = effectivePageVpnColors.primary,
                                             fontSize = if (isCompactHeight) 13.5.sp else 14.5.sp,
                                             fontWeight = FontWeight.Bold,
@@ -1397,9 +1436,16 @@ fun HomeScreen(
                         }
 
                         Text(
-                            text = when (vpnState) {
-                                VpnUiState.CONNECTED -> stringResource(R.string.status_vpn_system_connected_desc)
-                                else -> stringResource(R.string.status_vpn_system_mode_desc)
+                            text = if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                                when (vpnState) {
+                                    VpnUiState.CONNECTED -> stringResource(R.string.masque_home_desc_connected)
+                                    else -> stringResource(R.string.masque_home_desc_idle)
+                                }
+                            } else {
+                                when (vpnState) {
+                                    VpnUiState.CONNECTED -> stringResource(R.string.status_vpn_system_connected_desc)
+                                    else -> stringResource(R.string.status_vpn_system_mode_desc)
+                                }
                             },
                             color = TextMuted,
                             fontSize = if (isCompactHeight) 11.sp else 11.5.sp,
@@ -1408,22 +1454,33 @@ fun HomeScreen(
 
                         Spacer(modifier = Modifier.height(if (isCompactHeight) 6.dp else 10.dp))
 
-                        VpnInfoWidget(
-                            isCompact = isCompactHeight,
-                            vpnState = vpnState,
-                            vpnColors = effectivePageVpnColors,
-                            vpnUplinkMode = vpnUplinkMode,
-                            onTapServers = { showVpnServerSelectorSheet = true },
-                            onTapCustomProfiles = { showCustomProfilesSheet = true }
-                        )
+                        if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                            MasqueVpnHomePanel(
+                                isCompact = isCompactHeight,
+                                vpnState = vpnState,
+                                vpnStatus = masqueStatus,
+                                vpnColors = effectivePageVpnColors,
+                                onTapAccount = { showMasqueAccountSheet = true },
+                                onTapSplitTunnel = { showSplitTunnelAppsDialog = true }
+                            )
+                        } else {
+                            VpnInfoWidget(
+                                isCompact = isCompactHeight,
+                                vpnState = vpnState,
+                                vpnColors = effectivePageVpnColors,
+                                vpnUplinkMode = vpnUplinkMode,
+                                onTapServers = { showVpnServerSelectorSheet = true },
+                                onTapCustomProfiles = { showCustomProfilesSheet = true }
+                            )
 
-                        Spacer(modifier = Modifier.height(if (isCompactHeight) 6.dp else 10.dp))
+                            Spacer(modifier = Modifier.height(if (isCompactHeight) 6.dp else 10.dp))
 
-                        VpnActionDock(
-                            onTapDns = { showVpnDnsDialog = true },
-                            onTapSplitTunnel = { showSplitTunnelAppsDialog = true },
-                            splitTunnelCount = vpnSplitTunnelPackages.size
-                        )
+                            VpnActionDock(
+                                onTapDns = { showVpnDnsDialog = true },
+                                onTapSplitTunnel = { showSplitTunnelAppsDialog = true },
+                                splitTunnelCount = vpnSplitTunnelPackages.size
+                            )
+                        }
                     } else {
                         // SOCKS5 Uplink / Worker Info Notice (Smooth expanding/shrinking from center with staggered delay)
                         AnimatedVisibility(
@@ -1792,7 +1849,7 @@ fun HomeScreen(
                 )
             }
 
-            if (showVpnOnboardingDialog) {
+            if (showVpnOnboardingDialog && !VpnEngineBridge.USE_MASQUE_PRIMARY) {
                 val isVpnOnboardingReplay = app.prefsManager.hasSeenVpnOnboarding()
                 VpnOnboardingDialog(
                     isReplay = isVpnOnboardingReplay,
@@ -1810,9 +1867,16 @@ fun HomeScreen(
             }
 
 
-            if (showVpnServerSelectorSheet) {
+            if (showVpnServerSelectorSheet && !VpnEngineBridge.USE_MASQUE_PRIMARY) {
                 VpnServerSelectorBottomSheet(
                     onDismiss = { showVpnServerSelectorSheet = false }
+                )
+            }
+
+            if (showMasqueAccountSheet && VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                MasqueAccountSheet(
+                    vpnColors = effectiveVpnColors,
+                    onDismiss = { showMasqueAccountSheet = false }
                 )
             }
 
@@ -1899,8 +1963,22 @@ fun HomeScreen(
                     vpnColors = effectiveVpnColors,
                     selectedPackages = vpnSplitTunnelPackages,
                     onSave = { newSelection ->
-                        app.prefsManager.setVpnSplitTunnelPackages(newSelection)
-                        showSplitTunnelAppsDialog = false
+                        if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                            masquePrefs.setSplitTunnelPackages(newSelection)
+                            if (newSelection.isNotEmpty() && !masquePrefs.isSplitTunnelEnabled()) {
+                                masquePrefs.setSplitTunnelEnabled(true)
+                            }
+                            showSplitTunnelAppsDialog = false
+                            if (MasqueVpnService.isRunning || masqueState == VpnUiState.CONNECTED) {
+                                MasqueVpnService.restart(context)
+                            }
+                        } else {
+                            app.prefsManager.setVpnSplitTunnelPackages(newSelection)
+                            showSplitTunnelAppsDialog = false
+                            if (vpnState == VpnUiState.CONNECTED) {
+                                com.mirrly.tgproxy.service.MirrlyVpnService.restart(context)
+                            }
+                        }
                     },
                     onDismiss = { showSplitTunnelAppsDialog = false }
                 )
@@ -4121,9 +4199,13 @@ fun ProtocolSwitcherHeader(
                     }
                 }
                 HomeScreenTab.VPN -> {
-                    val vpnBadge = when (vpnUplinkMode) {
-                        com.mirrly.tgproxy.core.UplinkMode.AWG -> "AmneziaWG Anycast"
-                        else -> vpnUplinkMode.displayName
+                    val vpnBadge = if (com.mirrly.tgproxy.service.masque.VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                        "WARP MASQUE"
+                    } else {
+                        when (vpnUplinkMode) {
+                            com.mirrly.tgproxy.core.UplinkMode.AWG -> "AmneziaWG Anycast"
+                            else -> vpnUplinkMode.displayName
+                        }
                     }
                     Triple(
                         vpnBadge,

@@ -94,6 +94,7 @@ data class ProxyConfig(
     var mtprotoStandbyPerActiveSlotValue: Int = 2,
     var isDcAuto: Boolean = true,
     var autostartOnBoot: Boolean = false,
+    var vpnAutostartOnBoot: Boolean = false,
     var verboseLogs: Boolean = true,
     var isTestEnvironment: Boolean = false,
     var speedPresetName: String = SpeedPreset.AUTO.name,

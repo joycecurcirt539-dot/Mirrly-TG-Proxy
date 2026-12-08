@@ -11,6 +11,9 @@ import com.mirrly.tgproxy.core.ProxyConfig
 import com.mirrly.tgproxy.core.ProxyMode
 import com.mirrly.tgproxy.core.WarpKeystoreEncryption
 import com.mirrly.tgproxy.core.WorkerProfile
+import com.mirrly.tgproxy.service.masque.MasquePreferences
+import com.mirrly.tgproxy.service.masque.MasqueVpnService
+import com.mirrly.tgproxy.service.masque.VpnEngineBridge
 import com.mirrly.tgproxy.ui.theme.ThemeAccentMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +64,15 @@ enum class VpnAutoCategory(
 class PreferencesManager(private val context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences("mirrly_tg_proxy_prefs", Context.MODE_PRIVATE)
     private val secretPrefs: SharedPreferences = context.getSharedPreferences("mirrly_secrets_prefs", Context.MODE_PRIVATE)
+
+    init {
+        if (!prefs.getBoolean(KEY_VPN_MODE_STALE_CLEARED_V1, false)) {
+            prefs.edit()
+                .putBoolean("vpn_mode_enabled", false)
+                .putBoolean(KEY_VPN_MODE_STALE_CLEARED_V1, true)
+                .apply()
+        }
+    }
 
     private val _animationsDisabledFlow = MutableStateFlow(areAnimationsDisabled())
     val animationsDisabledFlow: StateFlow<Boolean> = _animationsDisabledFlow.asStateFlow()
@@ -797,6 +809,7 @@ class PreferencesManager(private val context: Context) {
             prefs.getInt("pool_size", defaults.poolSize)
         }
         val autostart = prefs.getBoolean("autostart_on_boot", defaults.autostartOnBoot)
+        val vpnAutostart = prefs.getBoolean(KEY_VPN_AUTOSTART_ON_BOOT, defaults.vpnAutostartOnBoot)
         val speedPresetName = com.mirrly.tgproxy.core.SpeedPreset.AUTO.name
         val savedTcpNoDelayMode = prefs.getString("tcp_nodelay_mode", null)
         val nagleEnabled = when (savedTcpNoDelayMode?.uppercase()) {
@@ -987,6 +1000,7 @@ class PreferencesManager(private val context: Context) {
             isMediaCdnStripeEnabled = isMediaCdnStripeEnabled,
             mtprotoStandbyPerActiveSlotValue = poolSize,
             autostartOnBoot = autostart,
+            vpnAutostartOnBoot = vpnAutostart,
             speedPresetName = speedPresetName,
             tcpNoDelayModeName = tcpNoDelayModeName,
             tcpNoDelay = tcpNoDelay,
@@ -1087,6 +1101,7 @@ class PreferencesManager(private val context: Context) {
             .putInt("pool_size", config.poolSize)
             .putInt("mtproto_standby_per_active_slot", config.mtprotoStandbyPerActiveSlot)
             .putBoolean("autostart_on_boot", config.autostartOnBoot)
+            .putBoolean(KEY_VPN_AUTOSTART_ON_BOOT, config.vpnAutostartOnBoot)
             .putString("speed_preset", config.speedPresetName)
             .putString("tcp_nodelay_mode", config.tcpNoDelayModeName)
             .putBoolean("tcp_nodelay", config.tcpNoDelay)
@@ -2380,6 +2395,8 @@ class PreferencesManager(private val context: Context) {
         const val KEY_USER_PRIMARY_WORKER_ID_SOCKS5 = "user_primary_worker_id_socks5"
         const val KEY_USER_PRIMARY_WORKER_ID_MTPROTO = "user_primary_worker_id_mtproto"
         const val KEY_SOCKS5_UPLINK_MODE = "socks5_uplink_mode"
+        const val KEY_VPN_AUTOSTART_ON_BOOT = "vpn_autostart_on_boot"
+        private const val KEY_VPN_MODE_STALE_CLEARED_V1 = "vpn_mode_stale_cleared_v1"
         private const val KEY_SOCKS5_UPLINK_FLOWSEAL_MIGRATED_V2 = "socks5_uplink_default_flowseal_migrated_v2"
         private const val KEY_SOCKET_BUFFER_AUTOTUNE_MIGRATED = "socket_buffer_autotune_migrated_v1"
 
@@ -2505,15 +2522,33 @@ class PreferencesManager(private val context: Context) {
             report.put("is_warp_plus", config.isWarpPlus)
 
             // VPN Subsystem
-            report.put("vpn_is_running", MirrlyVpnService.isRunning)
-            val vpnStatus = MirrlyVpnService.vpnStatus.value
-            report.put("vpn_internal_state", vpnStatus.internalState.name)
-            report.put("vpn_failure_reason", vpnStatus.failureReason.name)
-            report.put("vpn_generation", vpnStatus.generation)
-            report.put("vpn_bytes_in", vpnStatus.bytesIn)
-            report.put("vpn_bytes_out", vpnStatus.bytesOut)
-            report.put("vpn_active_tcp_flows", vpnStatus.activeTcpFlows)
-            report.put("vpn_active_udp_sessions", vpnStatus.activeUdpSessions)
+            if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                val masqueStatus = MasqueVpnService.vpnStatus.value
+                val masquePrefs = runCatching { MasquePreferences.getInstance(MirrlyApplication.instance) }.getOrNull()
+                report.put("vpn_engine", "WARP_MASQUE")
+                report.put("vpn_is_running", MasqueVpnService.isRunning)
+                report.put("vpn_state", MasqueVpnService.vpnState.value.name)
+                report.put("vpn_internal_state", MasqueVpnService.vpnState.value.name)
+                report.put("vpn_failure_reason", "NONE")
+                report.put("vpn_generation", masqueStatus.reconnectCount.toLong())
+                report.put("masque_transport", masqueStatus.transport.ifBlank { masquePrefs?.getTransportPolicy() ?: "auto" })
+                report.put("masque_endpoint_family", masqueStatus.endpointFamily)
+                report.put("masque_entitlement", masqueStatus.entitlement)
+                report.put("vpn_bytes_in", masqueStatus.rxBytes)
+                report.put("vpn_bytes_out", masqueStatus.txBytes)
+                report.put("masque_reconnects", masqueStatus.reconnectCount)
+            } else {
+                report.put("vpn_engine", "LEGACY_AWG")
+                report.put("vpn_is_running", MirrlyVpnService.isRunning)
+                val vpnStatus = MirrlyVpnService.vpnStatus.value
+                report.put("vpn_internal_state", vpnStatus.internalState.name)
+                report.put("vpn_failure_reason", vpnStatus.failureReason.name)
+                report.put("vpn_generation", vpnStatus.generation)
+                report.put("vpn_bytes_in", vpnStatus.bytesIn)
+                report.put("vpn_bytes_out", vpnStatus.bytesOut)
+                report.put("vpn_active_tcp_flows", vpnStatus.activeTcpFlows)
+                report.put("vpn_active_udp_sessions", vpnStatus.activeUdpSessions)
+            }
 
             return report.toString(2)
         }

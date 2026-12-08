@@ -22,6 +22,8 @@ import android.content.Context
 import android.content.Intent
 import com.mirrly.tgproxy.MirrlyApplication
 import com.mirrly.tgproxy.core.AppLogger
+import com.mirrly.tgproxy.service.masque.MasqueVpnService
+import com.mirrly.tgproxy.service.masque.VpnEngineBridge
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -181,7 +183,11 @@ object SleepTimerManager {
         }
 
         // Stop VPN Service if running (Task N15)
-        if (MirrlyVpnService.isRunning) {
+        if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+            if (MasqueVpnService.isRunning) {
+                MasqueVpnService.stop(context)
+            }
+        } else if (MirrlyVpnService.isRunning) {
             MirrlyVpnService.stop(context)
         }
 

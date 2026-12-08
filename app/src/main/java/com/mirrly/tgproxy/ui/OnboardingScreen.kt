@@ -118,11 +118,9 @@ data class OnboardingBackgroundGateState(
             else -> BackgroundGateMissing.OEM_NOT_CONFIRMED
         }
 
-    fun canNavigateToStep(targetStep: Int): Boolean {
-        return targetStep <= ONBOARDING_STEP_BACKGROUND || isComplete
-    }
+    fun canNavigateToStep(@Suppress("UNUSED_PARAMETER") targetStep: Int): Boolean = true
 
-    fun canExit(): Boolean = isComplete
+    fun canExit(): Boolean = true
 }
 
 @Composable
@@ -197,17 +195,7 @@ fun OnboardingScreen(
     var validationMessage by remember { mutableStateOf<String?>(null) }
     var validationMessageKey by remember { mutableIntStateOf(0) }
 
-    fun missingRequirementMessage(): String {
-        return when (gateState.missingRequirement) {
-            BackgroundGateMissing.BATTERY_AND_OEM -> context.getString(R.string.onboarding_bg_warn_both)
-            BackgroundGateMissing.BATTERY_ONLY -> context.getString(R.string.onboarding_bg_warn_battery)
-            BackgroundGateMissing.OEM_NOT_OPENED -> context.getString(R.string.onboarding_bg_warn_oem_open)
-            BackgroundGateMissing.OEM_NOT_CONFIRMED -> context.getString(R.string.onboarding_bg_warn_oem_confirm)
-            BackgroundGateMissing.NONE -> ""
-        }
-    }
-
-    fun showValidationWarning(message: String) {
+    fun showInfoNotice(message: String) {
         validationMessage = message
         validationMessageKey += 1
         HapticHelper.performTapClick(context)
@@ -231,11 +219,6 @@ fun OnboardingScreen(
     var isExiting by remember { mutableStateOf(false) }
 
     fun executeExit() {
-        if (!gateState.canExit()) {
-            currentStep = ONBOARDING_STEP_BACKGROUND
-            showValidationWarning(missingRequirementMessage())
-            return
-        }
         if (isExiting) {
             onComplete()
             return
@@ -258,11 +241,8 @@ fun OnboardingScreen(
         if (currentStep > 0) {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             currentStep -= 1
-        } else if (isBackgroundSetupComplete) {
-            executeExit()
         } else {
-            currentStep = ONBOARDING_STEP_BACKGROUND
-            showValidationWarning(missingRequirementMessage())
+            executeExit()
         }
     }
 
@@ -366,14 +346,9 @@ fun OnboardingScreen(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null
                                 ) {
-                                    if (i != currentStep && !isExiting) {
-                                        if (!gateState.canNavigateToStep(i)) {
-                                            currentStep = ONBOARDING_STEP_BACKGROUND
-                                            showValidationWarning(missingRequirementMessage())
-                                        } else {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            currentStep = i
-                                        }
+                                    if (i != currentStep && !isExiting && gateState.canNavigateToStep(i)) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        currentStep = i
                                     }
                                 }
                         )
@@ -461,24 +436,20 @@ fun OnboardingScreen(
                                     onRequestBatteryExemption = {
                                         val launched = OemAutostartHelper.requestIgnoreBatteryOptimizations(context)
                                         if (!launched) {
-                                            showValidationWarning(context.getString(R.string.onboarding_bg_warn_open_failed))
+                                            showInfoNotice(context.getString(R.string.onboarding_bg_warn_open_failed))
                                         }
                                     },
                                     onOpenOemSettings = {
                                         val launched = OemAutostartHelper.openAutostartSettings(context)
                                         hasOpenedOemSettings = true
                                         if (!launched) {
-                                            showValidationWarning(context.getString(R.string.onboarding_bg_warn_open_failed))
+                                            showInfoNotice(context.getString(R.string.onboarding_bg_warn_open_failed))
                                         }
                                     },
                                     onToggleOemConfirmed = { checked ->
-                                        if (!hasOpenedOemSettings) {
-                                            showValidationWarning(context.getString(R.string.onboarding_bg_warn_oem_open))
-                                        } else {
-                                            isOemConfirmed = checked
-                                            prefsManager?.setHasConfirmedOemAutostart(checked)
-                                            HapticHelper.performTapClick(context)
-                                        }
+                                        isOemConfirmed = checked
+                                        prefsManager?.setHasConfirmedOemAutostart(checked)
+                                        HapticHelper.performTapClick(context)
                                     }
                                 )
                             }
@@ -505,8 +476,8 @@ fun OnboardingScreen(
                     validationMessage?.let { msg ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = BloodRed.copy(alpha = 0.08f),
-                            border = BorderStroke(1.dp, BloodRed.copy(alpha = 0.72f)),
+                            color = Color.Transparent,
+                            border = BorderStroke(1.dp, ActiveGreenLed.copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -520,7 +491,7 @@ fun OnboardingScreen(
                                     modifier = Modifier
                                         .size(6.dp)
                                         .clip(CircleShape)
-                                        .background(BloodRed)
+                                        .background(ActiveGreenLed)
                                 )
                                 Text(
                                     text = msg,
@@ -534,26 +505,17 @@ fun OnboardingScreen(
                     }
                 }
 
-                val isStepBlocked = (currentStep == ONBOARDING_STEP_BACKGROUND && !isBackgroundSetupComplete) ||
-                    (currentStep == totalSteps - 1 && !isBackgroundSetupComplete)
-                val primaryBorderColor by animateColorAsState(
-                    targetValue = if (isStepBlocked) AmoledBorder else ActiveGreenLed.copy(alpha = 0.75f),
-                    animationSpec = tween(220),
-                    label = "onboardingPrimaryBorder"
-                )
-                val primaryContentColor by animateColorAsState(
-                    targetValue = if (isStepBlocked) TextMuted else ActiveGreenLed,
-                    animationSpec = tween(220),
-                    label = "onboardingPrimaryContent"
-                )
+                val canProceed = currentStep != ONBOARDING_STEP_BACKGROUND || gateState.canNavigateToStep(currentStep + 1)
+                val primaryBorderColor = if (canProceed) ActiveGreenLed.copy(alpha = 0.75f) else AmoledBorder
+                val primaryContentColor = if (canProceed) ActiveGreenLed else TextMuted
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Вторичная кнопка («Назад»; «Пропустить» доступна только при уже выполненных обязательных настройках)
-                    if (currentStep > 0 || isBackgroundSetupComplete) {
+                    // Вторичная кнопка («Назад» или «Пропустить»)
+                    if (currentStep > 0 || gateState.canExit()) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = Color.Transparent,
@@ -591,7 +553,7 @@ fun OnboardingScreen(
                         }
                     }
 
-                    // Первичная кнопка («Далее» / «Требуется настройка» / «Начать работу») с неоновым свечением
+                    // Первичная кнопка («Далее» / «Начать работу») с неоновым свечением
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = Color.Transparent,
@@ -599,16 +561,9 @@ fun OnboardingScreen(
                         modifier = Modifier
                             .weight(1f)
                             .height(52.dp)
-                            .lightSweep(isEnabled = !isStepBlocked, shape = RoundedCornerShape(16.dp))
+                            .lightSweep(isEnabled = canProceed, shape = RoundedCornerShape(16.dp))
                             .springPress(
                                 onClick = {
-                                    if (isStepBlocked) {
-                                        if (currentStep != ONBOARDING_STEP_BACKGROUND) {
-                                            currentStep = ONBOARDING_STEP_BACKGROUND
-                                        }
-                                        showValidationWarning(missingRequirementMessage())
-                                        return@springPress
-                                    }
                                     HapticHelper.performTapClick(context)
                                     if (currentStep < totalSteps - 1) {
                                         currentStep += 1
@@ -629,24 +584,22 @@ fun OnboardingScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = when {
-                                        isStepBlocked -> stringResource(R.string.onboarding_bg_btn_locked)
-                                        currentStep == totalSteps - 1 -> stringResource(R.string.onboarding_btn_start)
-                                        else -> stringResource(R.string.onboarding_btn_next)
+                                    text = if (currentStep == totalSteps - 1) {
+                                        stringResource(R.string.onboarding_btn_start)
+                                    } else {
+                                        stringResource(R.string.onboarding_btn_next)
                                     },
                                     color = primaryContentColor,
                                     fontSize = 14.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = 0.4.sp
                                 )
-                                if (!isStepBlocked) {
-                                    MirrlyIcon(
-                                        id = R.drawable.ic_chevron_right,
-                                        contentDescription = null,
-                                        tint = primaryContentColor,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
+                                MirrlyIcon(
+                                    id = R.drawable.ic_chevron_right,
+                                    contentDescription = null,
+                                    tint = primaryContentColor,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                         }
                     }
@@ -1524,7 +1477,7 @@ private fun StepBackgroundProtection(
 
         // Карточка 1: Исключение из оптимизации батареи (Doze Mode)
         val batteryBorderColor by animateColorAsState(
-            targetValue = if (isIgnoringBattery) ActiveGreenLed.copy(alpha = 0.65f) else BloodRed.copy(alpha = 0.55f),
+            targetValue = if (isIgnoringBattery) ActiveGreenLed.copy(alpha = 0.65f) else AmoledBorder,
             animationSpec = tween(240),
             label = "bgBatteryBorder"
         )
@@ -1582,9 +1535,10 @@ private fun StepBackgroundProtection(
                         text = if (isIgnoringBattery) {
                             stringResource(R.string.onboarding_bg_status_active)
                         } else {
-                            stringResource(R.string.onboarding_bg_status_required)
+                            stringResource(R.string.onboarding_bg_status_recommended)
                         },
-                        isSatisfied = isIgnoringBattery
+                        isSatisfied = isIgnoringBattery,
+                        isNeutral = !isIgnoringBattery
                     )
                 }
 
@@ -1643,10 +1597,10 @@ private fun StepBackgroundProtection(
         // Карточка 2: Автозапуск и ручной режим в OEM-оболочке
         val oemSatisfied = !isOemSupported || isOemConfirmed
         val oemBorderColor by animateColorAsState(
-            targetValue = when {
-                !isOemSupported -> AmoledBorder
-                isOemConfirmed -> ActiveGreenLed.copy(alpha = 0.65f)
-                else -> BloodRed.copy(alpha = 0.55f)
+            targetValue = if (isOemSupported && isOemConfirmed) {
+                ActiveGreenLed.copy(alpha = 0.65f)
+            } else {
+                AmoledBorder
             },
             animationSpec = tween(240),
             label = "bgOemBorder"
@@ -1717,10 +1671,10 @@ private fun StepBackgroundProtection(
                         text = when {
                             !isOemSupported -> stringResource(R.string.onboarding_bg_status_optional)
                             isOemConfirmed -> stringResource(R.string.onboarding_bg_status_confirmed)
-                            else -> stringResource(R.string.onboarding_bg_status_required)
+                            else -> stringResource(R.string.onboarding_bg_status_recommended)
                         },
                         isSatisfied = oemSatisfied,
-                        isNeutral = !isOemSupported
+                        isNeutral = !isOemSupported || !isOemConfirmed
                     )
                 }
 
@@ -1809,22 +1763,14 @@ private fun StepBackgroundProtection(
                         ) {
                             Text(
                                 text = stringResource(R.string.onboarding_bg_oem_confirm_title),
-                                color = if (hasOpenedOemSettings) TextWhite else TextMuted,
+                                color = TextWhite,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
-                            if (!hasOpenedOemSettings) {
-                                Text(
-                                    text = stringResource(R.string.onboarding_bg_oem_confirm_hint),
-                                    color = TextMuted,
-                                    fontSize = 11.sp,
-                                    lineHeight = 14.5.sp
-                                )
-                            }
                         }
                         InertialSpringSwitch(
                             checked = isOemConfirmed,
-                            enabled = hasOpenedOemSettings,
+                            enabled = true,
                             onCheckedChange = { checked ->
                                 onToggleOemConfirmed(checked)
                             }

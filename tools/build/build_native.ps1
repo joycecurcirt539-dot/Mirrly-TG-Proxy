@@ -235,9 +235,68 @@ if ($effectiveSingleTarget) {
     $targetsToBuild = $requiredTargets
 }
 
+$clangExt = if ($isWin) { ".cmd" } else { "" }
+$exeExt = if ($isWin) { ".exe" } else { "" }
+
 $crates = @(
-    @{ name = "mirrlyvpn"; dir = (Join-Path $projectRoot "mirrlyvpn"); soName = "libmirrlyvpn.so" }
+    @{ name = "mirrlyvpn"; dir = (Join-Path $projectRoot "mirrlyvpn"); soName = "libmirrlyvpn.so" },
+    @{ name = "masquevpn"; dir = (Join-Path $projectRoot "masquevpn"); soName = "libmasquevpn.so" }
 )
+
+# BoringSSL (boring-sys in masquevpn) requires ANDROID_NDK_HOME, libclang, Ninja/CMake, and Windows host MSVC LIB
+if (-not $env:ANDROID_NDK_HOME) {
+    $env:ANDROID_NDK_HOME = $ndkDir
+}
+if (-not $env:LIBCLANG_PATH) {
+    $env:LIBCLANG_PATH = $ndkBinDir
+}
+if ($env:PATH -notlike "*$ndkBinDir*") {
+    $env:PATH = "$ndkBinDir;$env:PATH"
+}
+$sdkRoot = Split-Path -Parent (Split-Path -Parent $ndkDir)
+$cmakeRoot = Join-Path $sdkRoot "cmake"
+if (Test-Path $cmakeRoot) {
+    $cmakeBin = Get-ChildItem -Path $cmakeRoot -Directory -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending |
+        ForEach-Object { Join-Path $_.FullName "bin" } |
+        Where-Object { (Test-Path (Join-Path $_ "cmake$exeExt")) -and (Test-Path (Join-Path $_ "ninja$exeExt")) } |
+        Select-Object -First 1
+    if ($cmakeBin) {
+        if ($env:PATH -notlike "*$cmakeBin*") {
+            $env:PATH = "$cmakeBin;$env:PATH"
+        }
+        $env:CMAKE = Join-Path $cmakeBin "cmake$exeExt"
+        $env:CMAKE_GENERATOR = "Ninja"
+        $env:CMAKE_MAKE_PROGRAM = Join-Path $cmakeBin "ninja$exeExt"
+        Write-Host "Using Android SDK CMake/Ninja: $cmakeBin" -ForegroundColor Green
+    }
+}
+if ($isWin) {
+    $vswherePath = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vswherePath) {
+        $vsInstall = & $vswherePath -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null
+        if ($vsInstall -and (Test-Path "$vsInstall\VC\Tools\MSVC")) {
+            $msvcVer = (Get-ChildItem "$vsInstall\VC\Tools\MSVC" | Sort-Object Name -Descending | Select-Object -First 1).Name
+            $kitBase = "${env:ProgramFiles(x86)}\Windows Kits\10\Lib"
+            $kitVer = $null
+            if (Test-Path $kitBase) {
+                $kitVer = (Get-ChildItem $kitBase | Where-Object { Test-Path (Join-Path $_.FullName "ucrt\x64\ucrt.lib") } | Sort-Object Name -Descending | Select-Object -First 1).Name
+            }
+            if ($msvcVer -and $kitVer) {
+                $msvcLib = "$vsInstall\VC\Tools\MSVC\$msvcVer\lib\x64"
+                $ucrtLib = "$kitBase\$kitVer\ucrt\x64"
+                $umLib   = "$kitBase\$kitVer\um\x64"
+                $msvcBin = "$vsInstall\VC\Tools\MSVC\$msvcVer\bin\Hostx64\x64"
+                if (-not $env:LIB -or ($env:LIB -notlike "*$msvcLib*")) {
+                    $env:LIB = "$msvcLib;$ucrtLib;$umLib" + ($(if ($env:LIB) { ";$env:LIB" } else { "" }))
+                }
+                if ($env:PATH -notlike "*$msvcBin*") {
+                    $env:PATH = "$msvcBin;$env:PATH"
+                }
+            }
+        }
+    }
+}
 
 foreach ($crate in $crates) {
     $manifestPath = Join-Path $crate.dir "Cargo.toml"
@@ -247,8 +306,6 @@ foreach ($crate in $crates) {
     }
 }
 
-$clangExt = if ($isWin) { ".cmd" } else { "" }
-$exeExt = if ($isWin) { ".exe" } else { "" }
 $arTool = Join-Path $ndkBinDir "llvm-ar$exeExt"
 $ranlibTool = Join-Path $ndkBinDir "llvm-ranlib$exeExt"
 

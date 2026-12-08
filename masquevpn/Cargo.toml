@@ -1,0 +1,112 @@
+# Derived from https://github.com/GeorgeXie2333/usque-app (MIT License)
+# Copyright (c) 2025 Diniboy1123
+# Copyright (c) 2026 GeorgeXie2333
+# Adapted as an isolated pure-L3 MASQUE WARP engine for Mirrly TG Proxy.
+
+[package]
+name = "masquevpn"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.1"
+license = "MIT"
+description = "Isolated Cloudflare WARP MASQUE (HTTP/3 + HTTP/2 CONNECT-IP) native engine for Mirrly TG Proxy, based on GeorgeXie2333/usque-app and Diniboy1123/usque."
+
+[lib]
+name = "masquevpn"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+async-trait.workspace = true
+bytes.workspace = true
+h2.workspace = true
+http.workspace = true
+ipnet.workspace = true
+jni.workspace = true
+libc.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+socket2.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+usque-core = { path = "crates/usque-core" }
+usque-protocol = { path = "crates/usque-protocol" }
+usque-transport = { path = "crates/usque-transport" }
+uuid.workspace = true
+webpki-roots.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[workspace]
+resolver = "3"
+exclude = ["third_party/quiche-0.30.1", "third_party/boring-sys-4.22.0"]
+members = [
+    ".",
+    "crates/usque-protocol",
+    "crates/usque-core",
+    "crates/usque-transport",
+]
+
+[workspace.package]
+version = "0.3.5"
+edition = "2024"
+rust-version = "1.97.1"
+license = "MIT"
+repository = "https://github.com/GeorgeXie2333/usque-app"
+
+[workspace.dependencies]
+async-trait = "0.1.89"
+base64 = "0.22.1"
+boring = "=4.22.0"
+bytes = "1.10.1"
+chrono = { version = "0.4.42", features = ["serde"] }
+futures = "0.3.31"
+h2 = "0.4.16"
+http = "1.3.1"
+ipnet = { version = "2.11.0", features = ["serde"] }
+jni = "0.22.4"
+libc = "0.2.189"
+p256 = { version = "0.14.0", features = ["pem", "pkcs8"] }
+proptest = "1.9.0"
+quiche = { version = "=0.30.1", default-features = true }
+reqwest = { version = "0.12.23", default-features = false, features = ["charset", "http2", "json", "rustls-tls"] }
+ring = "0.17.14"
+rustls = { version = "0.23.31", default-features = false, features = ["logging", "ring", "std", "tls12"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+sha2 = "0.11.0"
+socket2 = "0.6.1"
+subtle = "2.6.1"
+tempfile = "3.23.0"
+thiserror = "2.0.17"
+tokio = { version = "1.47.1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-boring = "=4.22.0"
+tokio-rustls = { version = "0.26.4", default-features = false, features = ["logging", "ring", "tls12"] }
+tokio-util = { version = "0.7.16", features = ["rt"] }
+tracing = "0.1.41"
+uuid = { version = "1.18.1", features = ["serde", "v4"] }
+webpki-roots = "1.0.2"
+zeroize = { version = "1.8.2", features = ["derive"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[profile.dev.package.boring-sys]
+opt-level = 1
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+opt-level = "z"
+
+[patch.crates-io]
+quiche = { path = "third_party/quiche-0.30.1" }
+boring-sys = { path = "third_party/boring-sys-4.22.0" }

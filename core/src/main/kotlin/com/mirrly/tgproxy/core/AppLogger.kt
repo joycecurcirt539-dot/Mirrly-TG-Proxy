@@ -64,6 +64,9 @@ internal class BoundedLogcatReplayFilter(
 }
 
 object AppLogger {
+    @Volatile
+    var platformLogSink: ((level: LogLevel, tag: String, message: String) -> Unit)? = null
+
     private const val MAX_LOGS = 500
     private const val MAX_SEEN_LOGCAT_LINES = 4096
     private val logQueue = ArrayDeque<LogEntry>(MAX_LOGS)
@@ -215,6 +218,10 @@ object AppLogger {
         dynamicKnownTags.add(cleanTag)
 
         val entry = LogEntry(level = level, tag = cleanTag, rawMessage = safeMessage)
+        try {
+            platformLogSink?.invoke(level, cleanTag, safeMessage)
+        } catch (_: Throwable) {
+        }
         logQueue.addLast(entry)
         if (logQueue.size > MAX_LOGS) {
             logQueue.removeFirst()
@@ -244,7 +251,7 @@ object AppLogger {
         logcatJob = loggerScope.launch {
             try {
                 // Filter logcat strictly to relevant app/proxy/vpn tags to stop framework log flooding
-                val tagsFilter = "MirrlyVPN:V MirrlyVpn:V mirrlyvpn:V TgWsProxy:V mirrlyengine:V LocalProxyServer:V ProxyForegroundService:V TgProxy:V BootReceiver:V MirrlySecNative:V AppLogger:V *:S"
+                val tagsFilter = "MirrlyVPN:V MirrlyVpn:V mirrlyvpn:V MasqueVpnService:V MasqueNativeEngine:V MasqueSocketBinder:V TgWsProxy:V mirrlyengine:V LocalProxyServer:V ProxyForegroundService:V TgProxy:V BootReceiver:V MirrlySecNative:V AppLogger:V *:S"
                 val cmd = if (pid > 0) "logcat -v time --pid=$pid $tagsFilter" else "logcat -v time $tagsFilter"
                 val process = Runtime.getRuntime().exec(cmd)
                 logcatProcess = process

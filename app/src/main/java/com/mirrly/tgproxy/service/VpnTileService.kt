@@ -11,6 +11,8 @@ import android.service.quicksettings.TileService
 import androidx.annotation.RequiresApi
 import com.mirrly.tgproxy.R
 import com.mirrly.tgproxy.core.AppLogger
+import com.mirrly.tgproxy.service.masque.MasqueVpnService
+import com.mirrly.tgproxy.service.masque.VpnEngineBridge
 import com.mirrly.tgproxy.ui.theme.VpnUiState
 
 /**
@@ -30,16 +32,28 @@ class VpnTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        val isRunning = MirrlyVpnService.isRunning
+        val isRunning = if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+            MasqueVpnService.isRunning
+        } else {
+            MirrlyVpnService.isRunning
+        }
 
         if (isRunning) {
-            MirrlyVpnService.stop(this)
+            if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                MasqueVpnService.stop(this)
+            } else {
+                MirrlyVpnService.stop(this)
+            }
             updateTileState(false)
             return
         }
 
         // Проверяем наличие системного разрешения VpnService
-        val prepIntent = MirrlyVpnService.prepare(this)
+        val prepIntent = if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+            MasqueVpnService.prepare(this)
+        } else {
+            MirrlyVpnService.prepare(this)
+        }
         if (prepIntent != null) {
             prepIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             try {
@@ -61,14 +75,28 @@ class VpnTileService : TileService() {
             return
         }
 
-        MirrlyVpnService.start(this)
+        if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+            MasqueVpnService.start(this)
+        } else {
+            MirrlyVpnService.start(this)
+        }
         updateTileState(true)
     }
 
     private fun updateTileState(forcedState: Boolean? = null) {
         val tile = qsTile ?: return
-        val isRunning = forcedState ?: MirrlyVpnService.isRunning
-        val isConnecting = !isRunning && MirrlyVpnService.vpnState.value == VpnUiState.CONNECTING
+        val activeRunning = if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+            MasqueVpnService.isRunning
+        } else {
+            MirrlyVpnService.isRunning
+        }
+        val activeState = if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+            MasqueVpnService.vpnState.value
+        } else {
+            MirrlyVpnService.vpnState.value
+        }
+        val isRunning = forcedState ?: activeRunning
+        val isConnecting = !isRunning && activeState == VpnUiState.CONNECTING
 
         tile.state = when {
             isRunning -> Tile.STATE_ACTIVE

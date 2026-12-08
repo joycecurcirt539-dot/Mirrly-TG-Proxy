@@ -18,7 +18,7 @@ import org.junit.Test
 class OnboardingBackgroundGateTest {
 
     @Test
-    fun blocksExitWhenBatteryAndOemMissing() {
+    fun allowsNavigationAndExitWhenBatteryAndOemMissing() {
         val state = OnboardingBackgroundGateState(
             isIgnoringBattery = false,
             isOemSupported = true,
@@ -26,14 +26,14 @@ class OnboardingBackgroundGateTest {
             isOemConfirmed = false
         )
         assertFalse(state.isComplete)
-        assertFalse(state.canExit())
-        assertFalse(state.canNavigateToStep(ONBOARDING_STEP_BACKGROUND + 1))
+        assertTrue(state.canExit())
+        assertTrue(state.canNavigateToStep(ONBOARDING_STEP_BACKGROUND + 1))
         assertTrue(state.canNavigateToStep(ONBOARDING_STEP_BACKGROUND))
         assertEquals(BackgroundGateMissing.BATTERY_AND_OEM, state.missingRequirement)
     }
 
     @Test
-    fun blocksExitWhenBatteryMissingOnStockAndroid() {
+    fun allowsNavigationAndExitWhenBatteryMissingOnStockAndroid() {
         val state = OnboardingBackgroundGateState(
             isIgnoringBattery = false,
             isOemSupported = false,
@@ -41,12 +41,13 @@ class OnboardingBackgroundGateTest {
             isOemConfirmed = false
         )
         assertFalse(state.isComplete)
-        assertFalse(state.canExit())
+        assertTrue(state.canExit())
+        assertTrue(state.canNavigateToStep(ONBOARDING_STEP_BACKGROUND + 1))
         assertEquals(BackgroundGateMissing.BATTERY_ONLY, state.missingRequirement)
     }
 
     @Test
-    fun blocksExitWhenOemSettingsNotOpenedYet() {
+    fun allowsExitWhenOemSettingsNotOpenedYet() {
         val state = OnboardingBackgroundGateState(
             isIgnoringBattery = true,
             isOemSupported = true,
@@ -54,12 +55,13 @@ class OnboardingBackgroundGateTest {
             isOemConfirmed = false
         )
         assertFalse(state.isComplete)
-        assertFalse(state.canExit())
+        assertTrue(state.canExit())
+        assertTrue(state.canNavigateToStep(ONBOARDING_STEP_BACKGROUND + 1))
         assertEquals(BackgroundGateMissing.OEM_NOT_OPENED, state.missingRequirement)
     }
 
     @Test
-    fun blocksExitWhenOemSettingsOpenedButNotConfirmed() {
+    fun allowsExitWhenOemSettingsOpenedButNotConfirmed() {
         val state = OnboardingBackgroundGateState(
             isIgnoringBattery = true,
             isOemSupported = true,
@@ -67,12 +69,13 @@ class OnboardingBackgroundGateTest {
             isOemConfirmed = false
         )
         assertFalse(state.isComplete)
-        assertFalse(state.canExit())
+        assertTrue(state.canExit())
+        assertTrue(state.canNavigateToStep(ONBOARDING_STEP_BACKGROUND + 1))
         assertEquals(BackgroundGateMissing.OEM_NOT_CONFIRMED, state.missingRequirement)
     }
 
     @Test
-    fun unlocksExitWhenBatteryIgnoredAndOemConfirmed() {
+    fun marksCompleteWhenBatteryIgnoredAndOemConfirmed() {
         val state = OnboardingBackgroundGateState(
             isIgnoringBattery = true,
             isOemSupported = true,
@@ -86,7 +89,7 @@ class OnboardingBackgroundGateTest {
     }
 
     @Test
-    fun unlocksExitWhenBatteryIgnoredOnNonOemDevice() {
+    fun marksCompleteWhenBatteryIgnoredOnNonOemDevice() {
         val state = OnboardingBackgroundGateState(
             isIgnoringBattery = true,
             isOemSupported = false,

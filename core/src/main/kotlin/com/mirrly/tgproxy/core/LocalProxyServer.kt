@@ -181,7 +181,7 @@ class LocalProxyServer(val config: ProxyConfig = ProxyConfig()) {
                     val synthRtt = sli.effectiveBalancerRttMs.takeIf { it > 0L } ?: stats.smoothedPingMs
                     PingProbeResult(rawRttMs = synthRtt, success = true, failureType = FailureType.NONE)
                 } else {
-                    val outcome = NativeProxy.probeTransportHealth(mode, target, 2500)
+                    val outcome = NativeProxy.probeTransportHealth(mode, target, 4500)
                     if (outcome != null) {
                         PingProbeResult(
                             rawRttMs = outcome.rttMs,
@@ -190,11 +190,11 @@ class LocalProxyServer(val config: ProxyConfig = ProxyConfig()) {
                             errorDetail = if (outcome.alive) "${outcome.stage} ${outcome.domain}".trim() else outcome.failure.description
                         )
                     } else {
-                        PingEngine.executeDirectProbe(target, timeoutMs = 2500L)
+                        PingEngine.executeDirectProbe(target, timeoutMs = 4500L)
                     }
                 }
             } else {
-                PingEngine.executeDirectProbe(target, timeoutMs = 2500L)
+                PingEngine.executeDirectProbe(target, timeoutMs = 4500L)
             }
         },
         onSelfHealingRequired = { failureType ->

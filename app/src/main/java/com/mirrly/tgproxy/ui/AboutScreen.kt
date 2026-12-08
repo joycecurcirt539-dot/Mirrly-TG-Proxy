@@ -839,8 +839,12 @@ private fun TechStackSection(
                 accentColor = ActiveGreenLed,
                 items = listOf(
                     TechSpecItem("Rust 2021", "Tokio • mirrlyengine"),
-                    TechSpecItem("AmneziaWG NDK", "Noise IKpsk2 • ChaCha20"),
-                    TechSpecItem("C++20 NDK", "JNI • Native Sec")
+                    TechSpecItem("MASQUE / AWG", "HTTP/3 QUIC • BoringSSL"),
+                    TechSpecItem("C++20 NDK", "JNI • Native Sec"),
+                    TechSpecItem(
+                        stringResource(R.string.about_masque_attribution_title),
+                        stringResource(R.string.about_masque_attribution_sub)
+                    )
                 )
             )
 
