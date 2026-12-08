@@ -16,6 +16,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Checkout sibling mirrlyengine (for FFI contract tests)
+        run: |
+          ENGINE_DIR="$(dirname "$GITHUB_WORKSPACE")/mirrlyengine"
+          rm -rf "$ENGINE_DIR"
+          if ! git clone --depth 1 "https://github.com/${{ github.repository_owner }}/mirrlyengine.git" "$ENGINE_DIR"; then
+            git clone --depth 1 "https://github.com/joycecurcirt539-dot/mirrlyengine.git" "$ENGINE_DIR"
+          fi
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -42,7 +50,8 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             mirrlyvpn/target/
-          key: cargo-${{ runner.os }}-${{ hashFiles('mirrlyvpn/Cargo.lock') }}
+            masquevpn/target/
+          key: cargo-${{ runner.os }}-${{ hashFiles('mirrlyvpn/Cargo.lock', 'masquevpn/Cargo.lock') }}
           restore-keys: |
             cargo-${{ runner.os }}-
 
@@ -59,11 +68,12 @@ jobs:
       - name: Grant execute permissions
         run: chmod +x ./gradlew ./build_native.sh ./tools/build/build_native.sh
 
-      - name: Run Rust Engine Tests (mirrlyvpn)
+      - name: Run Rust Engine Tests (mirrlyvpn & masquevpn)
         run: |
-          (cd mirrlyvpn && cargo test)
+          (cd mirrlyvpn && cargo test --locked)
+          (cd masquevpn && cargo test --workspace --locked)
 
-      - name: Build Native Rust Engine (mirrlyvpn for 4 ABIs; libmirrlyengine.so prebuilt)
+      - name: Build Native Rust Engines (mirrlyvpn & masquevpn for 4 ABIs; libmirrlyengine.so prebuilt)
         run: ./build_native.sh
 
       - name: Verify Native Libraries & 16 KiB ELF Alignment
@@ -74,7 +84,7 @@ jobs:
             LLVM_READELF="$(find "$NDK_DIR/toolchains/llvm/prebuilt" -type f -name llvm-readelf 2>/dev/null | head -n 1 || true)"
           fi
           for abi in arm64-v8a armeabi-v7a x86 x86_64; do
-            for lib in libmirrlyengine.so libmirrlyvpn.so; do
+            for lib in libmirrlyengine.so libmirrlyvpn.so libmasquevpn.so; do
               so_path="app/src/main/jniLibs/$abi/$lib"
               if [ ! -f "$so_path" ]; then
                 echo "ERROR: Missing native library $so_path" >&2

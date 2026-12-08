@@ -610,7 +610,7 @@ fun AiSettingsSheet(
             ) {
                 if (isKeySavedSuccess) {
                     Text(
-                        text = "Ключ сохранен в EncryptedSharedPreferences",
+                        text = "Ключ сохранен в Android KeyStore",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary
                     )

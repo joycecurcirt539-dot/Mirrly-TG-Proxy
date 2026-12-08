@@ -1119,7 +1119,7 @@ private fun StepConnectionInstructions(
         // Нижнее примечание о безопасности ключей
         AiHighlightNoteCard(
             title = "БЕЗОПАСНОСТЬ И ЛОКАЛЬНОЕ ХРАНЕНИЕ КЛЮЧЕЙ",
-            note = "Ключи сохраняются исключительно в зашифрованном хранилище EncryptedSharedPreferences.",
+            note = "Ключи сохраняются исключительно в зашифрованном хранилище Android KeyStore (AES-256-GCM).",
             detail = "Приложение никогда не передает ваши учетные данные третьим лицам. Исходный код сетевых клиентов полностью открыт под лицензией GNU GPL v3+.",
             accentColor = accentColor
         )

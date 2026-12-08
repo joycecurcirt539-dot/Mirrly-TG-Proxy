@@ -8,11 +8,11 @@ VPN WARP MASQUE, Smart DNS и исправление сетевых проб.
 
 ---
 ## 1. Контрольные отпечатки SHA-256
-* **MTGP [2.1.4+34] [universal].apk SHA-256**: `35D3D9E066377F9F11EF7D12A8B80C2833E79BBFE53B0AE12E75C0F6779B81BF`
-* **MTGP [2.1.4+34] [arm64-v8a].apk SHA-256**: `4B3CF1494DAEFE50D7193E2037B997F55C04950E83ADD2A59BEF4A353151B0E7`
-* **MTGP [2.1.4+34] [armeabi-v7a].apk SHA-256**: `EF6C9C5E9A45455F2FE962B7054A04859E0BA5D9D0E9D3DF6652C9E00B7E153F`
-* **MTGP [2.1.4+34] [x86_64].apk SHA-256**: `42C750C781DFE61AD6AF77E09A7C7A8E232CB0C246FCEE77243BC5039BE0AE2D`
-* **MTGP [2.1.4+34] [x86].apk SHA-256**: `58316F9E8E5F5BE3587A0DFB6A3E105D3FED364D26A3A773169E06BFF18CD940`
+* **MTGP [2.1.4+34] [universal].apk SHA-256**: `7799E6331E1E1A882618E0410801489E9C9C7E7A2362E0F4C34AEC87048C48F0`
+* **MTGP [2.1.4+34] [arm64-v8a].apk SHA-256**: `3974FF23B2C7DCE53D3F726D0549D0CF42E2407BE867D50B79C0705B44EB316B`
+* **MTGP [2.1.4+34] [armeabi-v7a].apk SHA-256**: `0A22F0EC4B80452962373C9E071C9EE838EE97BA5C367A4889A4397BF999B5DA`
+* **MTGP [2.1.4+34] [x86_64].apk SHA-256**: `C1A5A02A662C63EAC79070315AF82C99838AE5C33C5122B12E27E2162915A444`
+* **MTGP [2.1.4+34] [x86].apk SHA-256**: `23AFB6281BF882F02CBA848F098FB058FF689BE87DDA470C55B51244BF9BB985`
 * **SHA-256 подписи (Release)**: `00:32:69:CB:70:12:DF:37:61:E7:D3:92:79:5C:C3:55:02:43:39:A4:B2:1B:3F:B5:75:A4:C9:2B:CC:DD:25:16`
 
 ---
@@ -37,7 +37,8 @@ VPN WARP MASQUE, Smart DNS и исправление сетевых проб.
 * **Многопоточные пробы и учёт здоровых доменов (`#62`, `#63`)**: функция `ping_worker_endpoint` переведена на параллельный стаггерный Happy Eyeballs (`JoinSet`), добавлено ограничение чтения HTTP-проб `2500` мс, общий лимит `LocalProxyServer.probeTransportHealth` увеличен с `2500` до `4500` мс, а успешные подключения пула `WsPool` / `SOCKS5` сбрасывают `consecutive_failures` и обновляют RTT в балансировщике.
 * **Media Rescue и FFI-синхронизация**: добавлен режим восстановления загрузки медиа (`Media Rescue`) и обновлена синхронизация конфигурации с нативным ядром.
 
-### Стабильность служб, интерфейс и автозапуск
+### Безопасность, зависимости и стабильность
+* **Хранилище AI-ключей и библиотеки**: `AiKeyManager` переведён с deprecated `androidx.security:security-crypto` на шифрование `AES-256-GCM` через `WarpKeystoreEncryption` (`AndroidKeyStore`), обновлены `bcprov-jdk18on` (`1.87`) и `jna` (`5.19.1`).
 * **Защита запуска Foreground-служб (`#61`)**: `MasqueVpnService` и `ProxyForegroundService` гарантированно переводятся в Foreground-режим до ранних выходов с сериализацией запуска и резервным переключением типов `SYSTEM_EXEMPTED` / `SPECIAL_USE` на Android 14+.
 * **Изоляция политики автозапуска (`AutostartPolicy`)**: разделено автоматическое восстановление режимов `PROXY` и `VPN` в `BootReceiver`, `ProxyResurrectionManager` и `VpnTileService`.
 * **Реструктуризация настроек и интерфейс**: экран настроек разделён на модульные вкладки (`SettingsNetworkTab`, `SettingsSystemTab`, `SettingsAppearanceTab`, `SettingsAboutTab`), добавлен пресет обоев `RANALDU` и доработан таймер сна `SleepTimerManager`.
