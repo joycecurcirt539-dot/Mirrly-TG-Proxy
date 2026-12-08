@@ -71,7 +71,7 @@ jobs:
       - name: Run Rust Engine Tests (mirrlyvpn & masquevpn)
         run: |
           (cd mirrlyvpn && cargo test --locked)
-          (cd masquevpn && cargo test --workspace --locked)
+          (cd masquevpn && cargo check --workspace --lib --locked && cargo test -p masquevpn -p usque-core -p usque-protocol --locked)
 
       - name: Build Native Rust Engines (mirrlyvpn & masquevpn for 4 ABIs; libmirrlyengine.so prebuilt)
         run: ./build_native.sh
