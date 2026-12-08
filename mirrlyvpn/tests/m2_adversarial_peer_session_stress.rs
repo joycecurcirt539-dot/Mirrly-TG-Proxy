@@ -51,17 +51,27 @@ async fn setup_mock_peer_session() -> (UdpSocket, Arc<AwgPeerSession>, Transport
 #[tokio::test]
 async fn test_m2_buffer_pool_exhaustion_and_burst_traffic() {
     let (server_sock, peer, tx_keys) = setup_mock_peer_session().await;
+    let server_sock = Arc::new(server_sock);
+    let tx_keys = Arc::new(tx_keys);
 
     let (tun_tx, mut tun_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1024);
     peer.set_tun_sink(Some(tun_tx));
 
     let burst_count = 500usize;
-    for i in 0..burst_count {
-        let payload = format!("BURST_PAYLOAD_{:05}", i).into_bytes();
-        let wire_pkt = encapsulate_transport_packet(&tx_keys, 4, &payload)
-            .expect("server encapsulation must succeed");
-        server_sock.send(&wire_pkt).await.expect("send must succeed");
-    }
+    let burst_sock = Arc::clone(&server_sock);
+    let burst_keys = Arc::clone(&tx_keys);
+    let burst_sender = tokio::spawn(async move {
+        for i in 0..burst_count {
+            let payload = format!("BURST_PAYLOAD_{:05}", i).into_bytes();
+            let wire_pkt = encapsulate_transport_packet(&burst_keys, 4, &payload)
+                .expect("server encapsulation must succeed");
+            burst_sock.send(&wire_pkt).await.expect("send must succeed");
+            // Yield periodically so the recv task drains loopback SO_RCVBUF without kernel UDP drops
+            if i % 16 == 15 {
+                tokio::task::yield_now().await;
+            }
+        }
+    });
 
     for i in 0..burst_count {
         let expected_payload = format!("BURST_PAYLOAD_{:05}", i).into_bytes();
@@ -71,14 +81,22 @@ async fn test_m2_buffer_pool_exhaustion_and_burst_traffic() {
             .expect("channel closed unexpectedly");
         assert_eq!(received, expected_payload, "Packet sequence mismatch at index {}", i);
     }
+    burst_sender.await.expect("burst sender panicked");
 
     let secondary_count = 100usize;
-    for i in 0..secondary_count {
-        let payload = format!("SECONDARY_RECYCLED_{:05}", i).into_bytes();
-        let wire_pkt = encapsulate_transport_packet(&tx_keys, 4, &payload)
-            .expect("server encapsulation must succeed");
-        server_sock.send(&wire_pkt).await.expect("send must succeed");
-    }
+    let sec_sock = Arc::clone(&server_sock);
+    let sec_keys = Arc::clone(&tx_keys);
+    let sec_sender = tokio::spawn(async move {
+        for i in 0..secondary_count {
+            let payload = format!("SECONDARY_RECYCLED_{:05}", i).into_bytes();
+            let wire_pkt = encapsulate_transport_packet(&sec_keys, 4, &payload)
+                .expect("server encapsulation must succeed");
+            sec_sock.send(&wire_pkt).await.expect("send must succeed");
+            if i % 16 == 15 {
+                tokio::task::yield_now().await;
+            }
+        }
+    });
 
     for i in 0..secondary_count {
         let expected_payload = format!("SECONDARY_RECYCLED_{:05}", i).into_bytes();
@@ -88,6 +106,7 @@ async fn test_m2_buffer_pool_exhaustion_and_burst_traffic() {
             .expect("channel closed unexpectedly");
         assert_eq!(received, expected_payload, "Secondary packet sequence mismatch at index {}", i);
     }
+    sec_sender.await.expect("secondary sender panicked");
 
     peer.close();
 }
@@ -95,22 +114,28 @@ async fn test_m2_buffer_pool_exhaustion_and_burst_traffic() {
 #[tokio::test]
 async fn test_m2_pool_cap_at_1024_and_excess_buffer_drop() {
     let (server_sock, peer, tx_keys) = setup_mock_peer_session().await;
+    let server_sock = Arc::new(server_sock);
+    let tx_keys = Arc::new(tx_keys);
 
     let (tun_tx, mut tun_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(2048);
     peer.set_tun_sink(Some(tun_tx));
 
     let total_pkts = 1500usize;
-    for i in 0..total_pkts {
-        // Note: prefix must not start with 0x45 ('E') or 0x60 ('`'), which
-        // `validate_and_get_ip_len` parses as raw IPv4/IPv6 headers.
-        let payload = format!("POOL_EXCESS_{:05}", i).into_bytes();
-        let wire_pkt = encapsulate_transport_packet(&tx_keys, 4, &payload)
-            .expect("server encapsulation must succeed");
-        server_sock.send(&wire_pkt).await.expect("send must succeed");
-        if i % 128 == 0 {
-            tokio::task::yield_now().await;
+    let excess_sock = Arc::clone(&server_sock);
+    let excess_keys = Arc::clone(&tx_keys);
+    let excess_sender = tokio::spawn(async move {
+        for i in 0..total_pkts {
+            // Note: prefix must not start with 0x45 ('E') or 0x60 ('`'), which
+            // `validate_and_get_ip_len` parses as raw IPv4/IPv6 headers.
+            let payload = format!("POOL_EXCESS_{:05}", i).into_bytes();
+            let wire_pkt = encapsulate_transport_packet(&excess_keys, 4, &payload)
+                .expect("server encapsulation must succeed");
+            excess_sock.send(&wire_pkt).await.expect("send must succeed");
+            if i % 16 == 15 {
+                tokio::task::yield_now().await;
+            }
         }
-    }
+    });
 
     for i in 0..total_pkts {
         let expected = format!("POOL_EXCESS_{:05}", i).into_bytes();
@@ -121,6 +146,7 @@ async fn test_m2_pool_cap_at_1024_and_excess_buffer_drop() {
         };
         assert_eq!(received, expected, "Mismatch at index {}", i);
     }
+    excess_sender.await.expect("excess sender panicked");
 
     let probe_payload = b"POST_EXCESS_PROBE";
     let probe_wire = encapsulate_transport_packet(&tx_keys, 4, probe_payload).unwrap();
