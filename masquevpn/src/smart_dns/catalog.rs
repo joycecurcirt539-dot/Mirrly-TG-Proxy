@@ -295,18 +295,62 @@ pub const AI_DOMAINS: &[&str] = &[
 ];
 
 /// 2. Games, Mobile Publishers, Console Networks & Anti-Cheats.
-pub const GAMES_DOMAINS: &[&str] = &[
-    // Supercell (Brawl Stars, Clash Royale, Clash of Clans, Squad Busters, Hay Day)
+pub const SUPERCELL_DOMAINS: &[&str] = &[
     "supercell.com",
     "supercell.net",
     "supercellid.com",
+    "supercellstore.com",
+    "brawlstars.com",
     "brawlstarsgame.com",
+    "clashroyale.com",
     "clashroyaleapp.com",
     "clashofclans.com",
     "clashmini.com",
     "squadbustersgame.com",
     "haydaygame.com",
     "boombeach.com",
+];
+
+pub const GAMES_DOMAINS: &[&str] = &[
+    // Supercell (Brawl Stars, Clash Royale, Clash of Clans, Squad Busters, Hay Day)
+    "supercell.com",
+    "supercell.net",
+    "supercellid.com",
+    "supercellstore.com",
+    "brawlstars.com",
+    "brawlstarsgame.com",
+    "clashroyale.com",
+    "clashroyaleapp.com",
+    "clashofclans.com",
+    "clashmini.com",
+    "squadbustersgame.com",
+    "haydaygame.com",
+    "boombeach.com",
+    // Steam / Valve
+    "steampowered.com",
+    "steamcommunity.com",
+    "steamstatic.com",
+    "steamserver.net",
+    "valvesoftware.com",
+    // HoYoverse (Genshin Impact, Honkai: Star Rail, Zenless Zone Zero)
+    "hoyoverse.com",
+    "hoyolab.com",
+    "mihoyo.com",
+    "yuanshen.com",
+    "starrails.com",
+    "zenlesszonezero.com",
+    // Mobile Shooters & RPGs (Standoff 2, PUBG Mobile, Kuro Games, GeForce NOW, Nintendo, PoE, Tarkov)
+    "standoff2.com",
+    "axlebolt.com",
+    "pubgmobile.com",
+    "krafton.com",
+    "kurogames.com",
+    "geforcenow.com",
+    "nintendo.com",
+    "nintendo.net",
+    "warframe.com",
+    "pathofexile.com",
+    "escapefromtarkov.com",
     // Riot Games (Valorant, LoL, TFT, Wild Rift)
     "riotgames.com",
     "riotcdn.net",
@@ -741,4 +785,24 @@ pub fn classify_domain(qname: &str) -> Option<DnsCategory> {
 
 pub fn total_catalog_domain_count() -> usize {
     suffix_index().len()
+}
+
+static SUPERCELL_SET: OnceLock<HashSet<&'static str>> = OnceLock::new();
+
+pub fn is_supercell_domain(qname: &str) -> bool {
+    let clean = qname.trim_end_matches('.').to_ascii_lowercase();
+    if clean.is_empty() {
+        return false;
+    }
+    let set = SUPERCELL_SET.get_or_init(|| SUPERCELL_DOMAINS.iter().copied().collect());
+    let mut slice = clean.as_str();
+    loop {
+        if set.contains(slice) {
+            return true;
+        }
+        match slice.find('.') {
+            Some(dot_pos) => slice = &slice[dot_pos + 1..],
+            None => return false,
+        }
+    }
 }

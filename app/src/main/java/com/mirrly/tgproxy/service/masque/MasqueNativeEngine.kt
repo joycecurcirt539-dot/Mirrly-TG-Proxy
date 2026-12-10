@@ -33,6 +33,8 @@ data class MasqueEngineStatus(
     val reconnectCount: Int = 0,
     val activeDnsProvider: String? = null,
     val dnsLatencyMs: Int? = null,
+    val activeGameDnsProvider: String? = null,
+    val gameDnsLatencyMs: Int? = null,
     val smartDnsQueries: Long = 0L,
     val errorCode: String? = null,
     val errorMessage: String? = null
@@ -61,6 +63,8 @@ data class MasqueVpnStatus(
     val networkGeneration: Long = 0L,
     val activeDnsProvider: String = "",
     val dnsLatencyMs: Int? = null,
+    val activeGameDnsProvider: String = "",
+    val gameDnsLatencyMs: Int? = null,
     val smartDnsQueries: Long = 0L,
     val errorCode: String? = null,
     val errorMessage: String? = null
@@ -168,6 +172,8 @@ object MasqueNativeEngine {
                 reconnectCount = obj.optInt("reconnectCount", 0),
                 activeDnsProvider = obj.optString("activeDnsProvider").takeIf { it.isNotBlank() && it != "null" },
                 dnsLatencyMs = if (obj.has("dnsLatencyMs") && !obj.isNull("dnsLatencyMs")) obj.optInt("dnsLatencyMs") else null,
+                activeGameDnsProvider = obj.optString("activeGameDnsProvider").takeIf { it.isNotBlank() && it != "null" },
+                gameDnsLatencyMs = if (obj.has("gameDnsLatencyMs") && !obj.isNull("gameDnsLatencyMs")) obj.optInt("gameDnsLatencyMs") else null,
                 smartDnsQueries = obj.optLong("smartDnsQueries", 0L),
                 errorCode = obj.optString("errorCode").takeIf { it.isNotBlank() && it != "null" },
                 errorMessage = obj.optString("errorMessage").takeIf { it.isNotBlank() && it != "null" }

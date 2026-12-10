@@ -101,6 +101,21 @@ interface ProxyLibrary : Library {
     fun PingWorker(domain: String, timeoutMs: Int): Pointer?
     fun ProbeTransportHealth(mode: Int, domain: String, timeoutMs: Int): Pointer?
     fun GetLastStartError(): Pointer?
+    fun SetAutoPilotEnabled(enabled: Int)
+    fun IsAutoPilotEnabled(): Int
+    fun StartAutoCalibration(networkKey: String, localMode: String, forceRecalibrate: Int, timeoutMs: Int): Int
+    fun CancelAutoCalibration()
+    fun GetAutoCalibrationStatusJson(): Pointer?
+    fun ResetAutoCalibrationCache()
+    fun SetTlsSplitOptions(mode: String, delayMs: Int, recordFragment: Int)
+    fun SetTcpMss(mssBytes: Int)
+    fun GetTcpMss(): Int
+    fun SetDohMode(mode: String)
+    fun GetDohMode(): Pointer?
+    fun SetZombiePoolMaxAgeSecs(maxAgeSecs: Int)
+    fun SetBatteryQoSLevel(level: Int)
+    fun GetBatteryQoSLevel(): Int
+    fun SetDevicePowerTelemetry(thermalStatus: Int, tempTenthsC: Int, currentMa: Int, heatRateTenthsPerMin: Int, isCharging: Int)
 }
 
 interface VpnLibrary : Library {
@@ -197,7 +212,7 @@ object NativeProxy {
     private var cachedSocketBufferSizes: Pair<Int, Int>? = null
 
     @Volatile
-    private var cachedVpnTlsEnabled: Boolean = true
+    private var cachedVpnTlsEnabled: Boolean = false
 
     private fun isVpnEngineActive(): Boolean = isVpnStarted || isVpnLibraryLoaded
 
@@ -787,12 +802,37 @@ object NativeProxy {
             QoSThrottleLevel.MODERATE -> 1
             QoSThrottleLevel.SEVERE -> 2
         }
+        try {
+            ProxyLibrary.INSTANCE.SetBatteryQoSLevel(code)
+        } catch (t: Throwable) {
+            AppLogger.w("NativeProxy", "SetBatteryQoSLevel error: ${t.message}")
+        }
         if (isVpnEngineActive()) {
             try {
                 VpnLibrary.INSTANCE.SetVpnBatteryQoSLevel(code)
             } catch (t: Throwable) {
                 AppLogger.w("NativeProxy", "Сбой вызова FFI [SetVpnBatteryQoSLevel]: ${t.message}")
             }
+        }
+    }
+
+    fun setDevicePowerTelemetry(
+        thermalStatus: Int,
+        tempTenthsC: Int,
+        currentMa: Int,
+        heatRateTenthsPerMin: Int,
+        isCharging: Boolean
+    ) {
+        try {
+            ProxyLibrary.INSTANCE.SetDevicePowerTelemetry(
+                thermalStatus,
+                tempTenthsC,
+                currentMa,
+                heatRateTenthsPerMin,
+                if (isCharging) 1 else 0
+            )
+        } catch (t: Throwable) {
+            AppLogger.w("NativeProxy", "SetDevicePowerTelemetry error: ${t.message}")
         }
     }
 
@@ -1434,6 +1474,125 @@ object NativeProxy {
             null
         }
     }
+
+    fun setAutoPilotEnabled(enabled: Boolean) {
+        try {
+            ProxyLibrary.INSTANCE.SetAutoPilotEnabled(if (enabled) 1 else 0)
+        } catch (t: Throwable) {
+            AppLogger.e("NativeProxy", "SetAutoPilotEnabled error: ${t.message}", t)
+        }
+    }
+
+    fun isAutoPilotEnabled(): Boolean {
+        return try {
+            ProxyLibrary.INSTANCE.IsAutoPilotEnabled() != 0
+        } catch (_: Throwable) {
+            true
+        }
+    }
+
+    fun startAutoCalibration(
+        networkKey: String,
+        localMode: String,
+        forceRecalibrate: Boolean = false,
+        timeoutMs: Int = 45_000
+    ): Int {
+        return try {
+            ProxyLibrary.INSTANCE.StartAutoCalibration(
+                networkKey,
+                localMode,
+                if (forceRecalibrate) 1 else 0,
+                timeoutMs
+            )
+        } catch (t: Throwable) {
+            AppLogger.e("NativeProxy", "StartAutoCalibration error: ${t.message}", t)
+            -1
+        }
+    }
+
+    fun cancelAutoCalibration() {
+        try {
+            ProxyLibrary.INSTANCE.CancelAutoCalibration()
+        } catch (t: Throwable) {
+            AppLogger.e("NativeProxy", "CancelAutoCalibration error: ${t.message}", t)
+        }
+    }
+
+    fun getAutoCalibrationStatus(): AutoPilotCalibrationStatus? {
+        return try {
+            val ptr = ProxyLibrary.INSTANCE.GetAutoCalibrationStatusJson() ?: return null
+            val json = try {
+                ptr.getString(0, "UTF-8")
+            } finally {
+                ProxyLibrary.INSTANCE.FreeString(ptr)
+            }
+            AutoPilotCalibrationStatus.fromJson(json)
+        } catch (t: Throwable) {
+            AppLogger.e("NativeProxy", "GetAutoCalibrationStatusJson error: ${t.message}", t)
+            null
+        }
+    }
+
+    fun resetAutoCalibrationCache() {
+        try {
+            ProxyLibrary.INSTANCE.ResetAutoCalibrationCache()
+        } catch (t: Throwable) {
+            AppLogger.e("NativeProxy", "ResetAutoCalibrationCache error: ${t.message}", t)
+        }
+    }
+
+    fun setTlsSplitOptions(mode: String, delayMs: Int, recordFragment: Boolean) {
+        try {
+            ProxyLibrary.INSTANCE.SetTlsSplitOptions(mode, delayMs.coerceIn(0, 50), if (recordFragment) 1 else 0)
+        } catch (t: Throwable) {
+            AppLogger.w("NativeProxy", "SetTlsSplitOptions error: ${t.message}")
+        }
+    }
+
+    fun setTcpMss(mssBytes: Int) {
+        try {
+            ProxyLibrary.INSTANCE.SetTcpMss(mssBytes)
+        } catch (t: Throwable) {
+            AppLogger.w("NativeProxy", "SetTcpMss error: ${t.message}")
+        }
+    }
+
+    fun getTcpMss(): Int {
+        return try {
+            ProxyLibrary.INSTANCE.GetTcpMss()
+        } catch (_: Throwable) {
+            0
+        }
+    }
+
+    fun setDohMode(mode: String) {
+        try {
+            ProxyLibrary.INSTANCE.SetDohMode(mode)
+        } catch (t: Throwable) {
+            AppLogger.w("NativeProxy", "SetDohMode error: ${t.message}")
+        }
+    }
+
+    fun getDohMode(): String {
+        return try {
+            val ptr = ProxyLibrary.INSTANCE.GetDohMode() ?: return "auto"
+            try {
+                ptr.getString(0, "UTF-8")
+            } finally {
+                ProxyLibrary.INSTANCE.FreeString(ptr)
+            }
+        } catch (_: Throwable) {
+            "auto"
+        }
+    }
+
+    fun setZombiePoolMaxAgeSecs(maxAgeSecs: Int) {
+        try {
+            ProxyLibrary.INSTANCE.SetZombiePoolMaxAgeSecs(maxAgeSecs.coerceIn(15, 600))
+        } catch (t: Throwable) {
+            AppLogger.w("NativeProxy", "SetZombiePoolMaxAgeSecs error: ${t.message}")
+        }
+    }
 }
 
 data class FlowsealActiveRoute(
@@ -1968,6 +2127,252 @@ data class TransportProbeOutcome(
                 )
             } catch (t: Throwable) {
                 AppLogger.d("NativeProxy", "Failed to parse TransportProbeOutcome JSON: ${t.message}")
+                null
+            }
+        }
+    }
+}
+
+data class AutoPilotDecision(
+    val code: String,
+    val setting: String,
+    val value: String,
+    val metricMs: Long
+)
+
+data class AutoPilotDcHealth(
+    val dcId: Int,
+    val isMedia: Boolean,
+    val alive: Boolean,
+    val rttMs: Long,
+    val domain: String,
+    val colo: String
+)
+
+data class AutoPilotProbeTrace(
+    val phase: String,
+    val label: String,
+    val target: String,
+    val passed: Boolean,
+    val rttMs: Long,
+    val detail: String
+)
+
+data class AutoPilotSettingEntry(
+    val key: String,
+    val value: String,
+    val reason: String
+)
+
+data class AutoPilotProfileSnapshot(
+    val networkKey: String,
+    val localMode: String,
+    val ipFamilyPreference: String,
+    val happyEyeballsDelayMs: Long,
+    val tlsEnabled: Boolean,
+    val tlsClientHelloSplit: Boolean,
+    val tlsSplitMode: String = "sni_mid",
+    val tlsSplitDelayMs: Int = 5,
+    val tlsRecordFragment: Boolean = false,
+    val tlsSplitAllDomains: Boolean,
+    val tlsRecordPadding: Boolean,
+    val tlsFingerprint: String,
+    val transportAlpnMode: String = "ws_http11",
+    val wsHttpFallback: Boolean,
+    val socks5UplinkMode: Int,
+    val socks5Optimistic: Boolean = true,
+    val flowsealPerDcEnabled: Boolean,
+    val mediaCdnStripe: Boolean,
+    val socks5SafeMediaHandshake: Boolean,
+    val mediaGatewayMode: Int,
+    val cellularProfile: Boolean,
+    val dialThrottling: Boolean,
+    val adaptiveQos: Boolean,
+    val websocketKeepAliveSeconds: Int,
+    val dohMode: String = "auto",
+    val dohProviderUsed: String = "system",
+    val tcpMss: Int = 0,
+    val tcpNodelay: Boolean = true,
+    val socketRecvBuf: Int = 0,
+    val socketSendBuf: Int = 0,
+    val socketBufferCeiling: Int = 1_048_576,
+    val mtprotoPoolSize: Int = 2,
+    val zombiePoolMaxAgeSecs: Int = 180,
+    val goodputKbps: Long = 0L,
+    val tspu16kbDetected: Boolean = false,
+    val ruWhitelistProbesOk: Boolean = true,
+    val diagnosisCode: String = "OK",
+    val diagnosisDetail: String = "",
+    val appliedSettings: List<AutoPilotSettingEntry> = emptyList(),
+    val decisions: List<AutoPilotDecision>,
+    val dcHealth: List<AutoPilotDcHealth>,
+    val probeTrace: List<AutoPilotProbeTrace> = emptyList(),
+    val updatedAtMs: Long,
+    val partialTimeout: Boolean
+) {
+    companion object {
+        fun fromJson(obj: JSONObject?): AutoPilotProfileSnapshot? {
+            if (obj == null) return null
+            return try {
+                val decisionsArr = obj.optJSONArray("decisions")
+                val decisions = buildList {
+                    if (decisionsArr != null) {
+                        for (i in 0 until decisionsArr.length()) {
+                            val d = decisionsArr.optJSONObject(i) ?: continue
+                            add(
+                                AutoPilotDecision(
+                                    code = d.optString("code", ""),
+                                    setting = d.optString("setting", ""),
+                                    value = d.optString("value", ""),
+                                    metricMs = d.optLong("metric_ms", -1L)
+                                )
+                            )
+                        }
+                    }
+                }
+                val appliedArr = obj.optJSONArray("applied_settings")
+                val appliedSettings = buildList {
+                    if (appliedArr != null) {
+                        for (i in 0 until appliedArr.length()) {
+                            val s = appliedArr.optJSONObject(i) ?: continue
+                            add(
+                                AutoPilotSettingEntry(
+                                    key = s.optString("key", ""),
+                                    value = s.optString("value", ""),
+                                    reason = s.optString("reason", "")
+                                )
+                            )
+                        }
+                    }
+                }
+                val dcArr = obj.optJSONArray("dc_health")
+                val dcHealth = buildList {
+                    if (dcArr != null) {
+                        for (i in 0 until dcArr.length()) {
+                            val item = dcArr.optJSONObject(i) ?: continue
+                            add(
+                                AutoPilotDcHealth(
+                                    dcId = item.optInt("dc_id", 0),
+                                    isMedia = item.optBoolean("is_media", false),
+                                    alive = item.optBoolean("alive", false),
+                                    rttMs = item.optLong("rtt_ms", -1L),
+                                    domain = item.optString("domain", ""),
+                                    colo = item.optString("colo", "")
+                                )
+                            )
+                        }
+                    }
+                }
+                val traceArr = obj.optJSONArray("probe_trace")
+                val probeTrace = buildList {
+                    if (traceArr != null) {
+                        for (i in 0 until traceArr.length()) {
+                            val t = traceArr.optJSONObject(i) ?: continue
+                            add(
+                                AutoPilotProbeTrace(
+                                    phase = t.optString("phase", ""),
+                                    label = t.optString("label", ""),
+                                    target = t.optString("target", ""),
+                                    passed = t.optBoolean("passed", false),
+                                    rttMs = t.optLong("rtt_ms", -1L),
+                                    detail = t.optString("detail", "")
+                                )
+                            )
+                        }
+                    }
+                }
+                AutoPilotProfileSnapshot(
+                    networkKey = obj.optString("network_key", "default"),
+                    localMode = obj.optString("local_mode", "socks5"),
+                    ipFamilyPreference = obj.optString("ip_family_preference", "DUAL_STACK"),
+                    happyEyeballsDelayMs = obj.optLong("happy_eyeballs_delay_ms", 200L),
+                    tlsEnabled = obj.optBoolean("tls_enabled", false),
+                    tlsClientHelloSplit = obj.optBoolean("tls_client_hello_split", true),
+                    tlsSplitMode = obj.optString("tls_split_mode", "sni_mid"),
+                    tlsSplitDelayMs = obj.optInt("tls_split_delay_ms", 5),
+                    tlsRecordFragment = obj.optBoolean("tls_record_fragment", false),
+                    tlsSplitAllDomains = obj.optBoolean("tls_split_all_domains", true),
+                    tlsRecordPadding = obj.optBoolean("tls_record_padding", false),
+                    tlsFingerprint = obj.optString("tls_fingerprint", "chrome"),
+                    transportAlpnMode = obj.optString("transport_alpn_mode", "ws_http11"),
+                    wsHttpFallback = obj.optBoolean("ws_http_fallback", true),
+                    socks5UplinkMode = obj.optInt("socks5_uplink_mode", 1),
+                    socks5Optimistic = obj.optBoolean("socks5_optimistic", true),
+                    flowsealPerDcEnabled = obj.optBoolean("flowseal_per_dc_enabled", true),
+                    mediaCdnStripe = obj.optBoolean("media_cdn_stripe", true),
+                    socks5SafeMediaHandshake = obj.optBoolean("socks5_safe_media_handshake", true),
+                    mediaGatewayMode = obj.optInt("media_gateway_mode", 0),
+                    cellularProfile = obj.optBoolean("cellular_profile", true),
+                    dialThrottling = obj.optBoolean("dial_throttling", true),
+                    adaptiveQos = obj.optBoolean("adaptive_qos", true),
+                    websocketKeepAliveSeconds = obj.optInt("websocket_keep_alive_seconds", 60),
+                    dohMode = obj.optString("doh_mode", "auto"),
+                    dohProviderUsed = obj.optString("doh_provider_used", "system"),
+                    tcpMss = obj.optInt("tcp_mss", 0),
+                    tcpNodelay = obj.optBoolean("tcp_nodelay", true),
+                    socketRecvBuf = obj.optInt("socket_recv_buf", 0),
+                    socketSendBuf = obj.optInt("socket_send_buf", 0),
+                    socketBufferCeiling = obj.optInt("socket_buffer_ceiling", 1_048_576),
+                    mtprotoPoolSize = obj.optInt("mtproto_pool_size", 2),
+                    zombiePoolMaxAgeSecs = obj.optInt("zombie_pool_max_age_secs", 180),
+                    goodputKbps = obj.optLong("goodput_kbps", 0L),
+                    tspu16kbDetected = obj.optBoolean("tspu_16kb_detected", false),
+                    ruWhitelistProbesOk = obj.optBoolean("ru_whitelist_probes_ok", true),
+                    diagnosisCode = obj.optString("diagnosis_code", "OK"),
+                    diagnosisDetail = obj.optString("diagnosis_detail", ""),
+                    appliedSettings = appliedSettings,
+                    decisions = decisions,
+                    dcHealth = dcHealth,
+                    probeTrace = probeTrace,
+                    updatedAtMs = obj.optLong("updated_at_ms", 0L),
+                    partialTimeout = obj.optBoolean("partial_timeout", false)
+                )
+            } catch (t: Throwable) {
+                AppLogger.d("NativeProxy", "Failed to parse AutoPilotProfileSnapshot: ${t.message}")
+                null
+            }
+        }
+    }
+}
+
+data class AutoPilotCalibrationStatus(
+    val enabled: Boolean,
+    val state: String,
+    val phase: String,
+    val progressPercent: Int,
+    val elapsedMs: Long,
+    val timeoutMs: Long,
+    val networkKey: String,
+    val localMode: String,
+    val fromCache: Boolean,
+    val generation: Long,
+    val appliedProfile: AutoPilotProfileSnapshot?,
+    val error: String
+) {
+    val isRunning: Boolean get() = state == "running"
+    val isFinished: Boolean get() = state == "completed" || state == "cached_ready" || state == "timed_out_partial_started"
+
+    companion object {
+        fun fromJson(json: String?): AutoPilotCalibrationStatus? {
+            if (json.isNullOrBlank()) return null
+            return try {
+                val obj = JSONObject(json)
+                AutoPilotCalibrationStatus(
+                    enabled = obj.optBoolean("enabled", true),
+                    state = obj.optString("state", "idle"),
+                    phase = obj.optString("phase", "idle"),
+                    progressPercent = obj.optInt("progress_percent", 0),
+                    elapsedMs = obj.optLong("elapsed_ms", 0L),
+                    timeoutMs = obj.optLong("timeout_ms", 45_000L),
+                    networkKey = obj.optString("network_key", ""),
+                    localMode = obj.optString("local_mode", "socks5"),
+                    fromCache = obj.optBoolean("from_cache", false),
+                    generation = obj.optLong("generation", 0L),
+                    appliedProfile = AutoPilotProfileSnapshot.fromJson(obj.optJSONObject("applied_profile")),
+                    error = obj.optString("error", "")
+                )
+            } catch (t: Throwable) {
+                AppLogger.d("NativeProxy", "Failed to parse AutoPilotCalibrationStatus: ${t.message}")
                 null
             }
         }

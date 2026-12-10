@@ -28,8 +28,10 @@ android {
             useSupportLibrary = true
         }
         manifestPlaceholders["appLabel"] = "Mirrly TG Proxy"
-        ndk {
-            abiFilters += activeAbis
+        if (singleAbiProp != null) {
+            ndk {
+                abiFilters += activeAbis
+            }
         }
     }
 
@@ -142,10 +144,10 @@ android {
     }
     splits {
         abi {
-            isEnable = true
+            isEnable = singleAbiProp == null
             reset()
             include(*activeAbis.toTypedArray())
-            isUniversalApk = singleAbiProp == null
+            isUniversalApk = true
         }
     }
 

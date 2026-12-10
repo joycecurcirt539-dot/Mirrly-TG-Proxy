@@ -150,10 +150,12 @@ fun SettingsNetworkTab(
     onOpenVpnDnsSelector: () -> Unit,
     onOpenSplitTunnelApps: () -> Unit,
     onOpenMasqueAccountSheet: () -> Unit = {},
+    onOpenDnsRoutingRules: () -> Unit = {},
     expandedInfoKey: String?,
     onToggleInfo: (String) -> Unit,
     onDeepInfoClick: (String) -> Unit,
-    onRestartProxy: () -> Unit
+    onRestartProxy: () -> Unit,
+    onOpenAutopilotTab: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -230,91 +232,157 @@ fun SettingsNetworkTab(
             }
         }
 
+        val autoPilotEnabledState by prefs.autoPilotEnabledFlow.collectAsState()
+        val lockedHintRoot = stringResource(R.string.autopilot_manual_locked_hint)
+
         // ── 2. АПЛИНК ────────────────────────────────────────────────────────
-        Column(modifier = Modifier.fillMaxWidth()) {
-            SettingsGroupHeader(title = stringResource(R.string.settings_group_uplink))
-            SettingsGroupCard {
-                when (activeMode) {
-                    SettingsProtocolMode.MTPROTO -> {
-                        SettingsSwitchRow(
-                            rowKey = "net_mtproto_worker",
-                            title = stringResource(R.string.settings_mtproto_worker_title),
-                            inlineDesc = stringResource(R.string.settings_inline_mtproto_worker),
-                            checked = useWorkerMtproto,
-                            onCheckedChange = onToggleWorkerMtproto,
-                            expandedInfoKey = expandedInfoKey,
-                            onToggleInfo = onToggleInfo,
-                            accentColor = accent,
-                            leadingIcon = R.drawable.ic_diag_worker
-                        )
-                        SettingsRowDivider()
-                        SettingsInlineWorkerAccordion(
-                            proxyMode = ProxyMode.MTPROTO,
-                            useWorkerMtproto = useWorkerMtproto,
-                            onEnableWorkerMtproto = { prefs.setUseWorkerMtproto(true) },
-                            onOpenFullWorkerManager = { onOpenWorkerManager(ProxyMode.MTPROTO) },
-                            onRestartProxy = onRestartProxy,
-                            expandedInfoKey = expandedInfoKey,
-                            onToggleInfo = onToggleInfo,
-                            accentColor = accent
-                        )
-                    }
-
-                    SettingsProtocolMode.SOCKS5 -> {
-                        Socks5UplinkSelectorBlock(
-                            uplinkMode = socks5UplinkMode,
-                            onSelectUplinkMode = onSelectSocks5UplinkMode,
-                            accentColor = accent,
-                            expandedInfoKey = expandedInfoKey,
-                            onToggleInfo = onToggleInfo
-                        )
-                        SettingsRowDivider()
-                        SettingsInlineWorkerAccordion(
-                            proxyMode = ProxyMode.SOCKS5,
-                            useWorkerMtproto = true,
-                            onEnableWorkerMtproto = {},
-                            onOpenFullWorkerManager = { onOpenWorkerManager(ProxyMode.SOCKS5) },
-                            onRestartProxy = onRestartProxy,
-                            expandedInfoKey = expandedInfoKey,
-                            onToggleInfo = onToggleInfo,
-                            accentColor = accent
-                        )
-                    }
-
-                    SettingsProtocolMode.VPN -> {
-                        if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
-                            MasqueSettingsSection(
+        if (activeMode == SettingsProtocolMode.VPN || !autoPilotEnabledState) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SettingsGroupHeader(title = stringResource(R.string.settings_group_uplink))
+                SettingsGroupCard {
+                    when (activeMode) {
+                        SettingsProtocolMode.MTPROTO -> {
+                            SettingsSwitchRow(
+                                rowKey = "net_mtproto_worker",
+                                title = stringResource(R.string.settings_mtproto_worker_title),
+                                inlineDesc = stringResource(R.string.settings_inline_mtproto_worker),
+                                checked = useWorkerMtproto,
+                                onCheckedChange = onToggleWorkerMtproto,
+                                expandedInfoKey = expandedInfoKey,
+                                onToggleInfo = onToggleInfo,
                                 accentColor = accent,
-                                vpnState = vpnState,
-                                onOpenAccountSheet = onOpenMasqueAccountSheet,
-                                onOpenSplitTunnelApps = onOpenSplitTunnelApps,
+                                leadingIcon = R.drawable.ic_diag_worker,
+                                enabled = !autoPilotEnabledState,
+                                lockedHint = lockedHintRoot
+                            )
+                            SettingsRowDivider()
+                            SettingsInlineWorkerAccordion(
+                                proxyMode = ProxyMode.MTPROTO,
+                                useWorkerMtproto = useWorkerMtproto,
+                                onEnableWorkerMtproto = { prefs.setUseWorkerMtproto(true) },
+                                onOpenFullWorkerManager = { onOpenWorkerManager(ProxyMode.MTPROTO) },
+                                onRestartProxy = onRestartProxy,
+                                expandedInfoKey = expandedInfoKey,
+                                onToggleInfo = onToggleInfo,
+                                accentColor = accent
+                            )
+                        }
+
+                        SettingsProtocolMode.SOCKS5 -> {
+                            Socks5UplinkSelectorBlock(
+                                uplinkMode = socks5UplinkMode,
+                                onSelectUplinkMode = onSelectSocks5UplinkMode,
+                                accentColor = accent,
                                 expandedInfoKey = expandedInfoKey,
                                 onToggleInfo = onToggleInfo
                             )
-                        } else {
-                            VpnUplinkGroupContent(
-                                config = config,
-                                accentColor = accent,
-                                vpnState = vpnState,
-                                isVpnTlsEnabled = isVpnTlsEnabled,
-                                vpnDnsMode = vpnDnsMode,
-                                vpnCustomDnsIps = vpnCustomDnsIps,
-                                vpnSplitTunnelEnabled = vpnSplitTunnelEnabled,
-                                vpnSplitTunnelAllowlist = vpnSplitTunnelAllowlist,
-                                vpnSplitTunnelPackagesCount = vpnSplitTunnelPackagesCount,
-                                onOpenVpnDnsSelector = onOpenVpnDnsSelector,
-                                onOpenSplitTunnelApps = onOpenSplitTunnelApps,
+                            SettingsRowDivider()
+                            SettingsInlineWorkerAccordion(
+                                proxyMode = ProxyMode.SOCKS5,
+                                useWorkerMtproto = true,
+                                onEnableWorkerMtproto = {},
+                                onOpenFullWorkerManager = { onOpenWorkerManager(ProxyMode.SOCKS5) },
+                                onRestartProxy = onRestartProxy,
                                 expandedInfoKey = expandedInfoKey,
                                 onToggleInfo = onToggleInfo,
-                                onDeepInfoClick = onDeepInfoClick
+                                accentColor = accent
                             )
+                        }
+
+                        SettingsProtocolMode.VPN -> {
+                            if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                                MasqueSettingsSection(
+                                    accentColor = accent,
+                                    vpnState = vpnState,
+                                    onOpenAccountSheet = onOpenMasqueAccountSheet,
+                                    onOpenSplitTunnelApps = onOpenSplitTunnelApps,
+                                    onOpenDnsRoutingRules = onOpenDnsRoutingRules,
+                                    expandedInfoKey = expandedInfoKey,
+                                    onToggleInfo = onToggleInfo
+                                )
+                            } else {
+                                VpnUplinkGroupContent(
+                                    config = config,
+                                    accentColor = accent,
+                                    vpnState = vpnState,
+                                    isVpnTlsEnabled = isVpnTlsEnabled,
+                                    vpnDnsMode = vpnDnsMode,
+                                    vpnCustomDnsIps = vpnCustomDnsIps,
+                                    vpnSplitTunnelEnabled = vpnSplitTunnelEnabled,
+                                    vpnSplitTunnelAllowlist = vpnSplitTunnelAllowlist,
+                                    vpnSplitTunnelPackagesCount = vpnSplitTunnelPackagesCount,
+                                    onOpenVpnDnsSelector = onOpenVpnDnsSelector,
+                                    onOpenSplitTunnelApps = onOpenSplitTunnelApps,
+                                    expandedInfoKey = expandedInfoKey,
+                                    onToggleInfo = onToggleInfo,
+                                    onDeepInfoClick = onDeepInfoClick
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // ── 3. НАСТРОЙКИ РЕЖИМА (свёрнутые аккордеоны в одной рамке) ─────────
+        // ── 3. УМНЫЙ АВТОПИЛОТ И НАСТРОЙКИ РЕЖИМА ──────────────────────────
+        var showAutoPilotSheet by rememberSaveable { mutableStateOf(false) }
+        val autoPilotEnabled by prefs.autoPilotEnabledFlow.collectAsState()
+        val autoPilotStatus by com.mirrly.tgproxy.service.PreflightDiagnosticsEngine.autoPilotStatus.collectAsState()
+        LaunchedEffect(isVpnMode) {
+            if (!isVpnMode) {
+                com.mirrly.tgproxy.service.PreflightDiagnosticsEngine.refreshAutoPilotStatus()
+            }
+        }
+        if (showAutoPilotSheet) {
+            AutoPilotCalibrationSheet(onDismiss = { showAutoPilotSheet = false })
+        }
+
+        if (!isVpnMode) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SettingsGroupHeader(title = stringResource(R.string.autopilot_sheet_badge))
+                SettingsGroupCard {
+                    val apStatusText = when (autoPilotStatus?.state) {
+                        "running" -> stringResource(R.string.autopilot_status_running, autoPilotStatus?.progressPercent ?: 0)
+                        "cached_ready" -> stringResource(R.string.autopilot_status_cached)
+                        "timed_out_partial_started" -> stringResource(R.string.autopilot_status_timeout)
+                        "completed" -> stringResource(R.string.autopilot_status_done)
+                        else -> stringResource(R.string.autopilot_status_idle)
+                    }
+                    SettingsSwitchRow(
+                        rowKey = "net_autopilot_enabled",
+                        title = stringResource(R.string.autopilot_switch_title),
+                        inlineDesc = stringResource(R.string.autopilot_switch_inline),
+                        checked = autoPilotEnabled,
+                        onCheckedChange = { checked ->
+                            prefs.setAutoPilotEnabled(checked)
+                            if (checked) {
+                                showAutoPilotSheet = true
+                            }
+                        },
+                        expandedInfoKey = expandedInfoKey,
+                        onToggleInfo = onToggleInfo,
+                        accentColor = accent,
+                        leadingIcon = R.drawable.ic_shield,
+                        statusText = apStatusText,
+                        statusColor = if (autoPilotEnabled) accent else TextMuted
+                    )
+                    SettingsRowDivider()
+                    SettingsActionRow(
+                        rowKey = "net_autopilot_open_sheet",
+                        title = stringResource(R.string.autopilot_tab_open_tab_btn),
+                        leadingIcon = R.drawable.ic_diag_rtt,
+                        accentColor = accent,
+                        valueText = if (autoPilotStatus?.isRunning == true) {
+                            "${autoPilotStatus?.progressPercent ?: 0}%"
+                        } else {
+                            null
+                        },
+                        onClick = onOpenAutopilotTab
+                    )
+                }
+            }
+        }
+
         var isPortKeysExpanded by rememberSaveable { mutableStateOf(false) }
         var isMediaExpanded by rememberSaveable { mutableStateOf(false) }
         var isAdvancedExpanded by rememberSaveable { mutableStateOf(false) }
@@ -395,66 +463,70 @@ fun SettingsNetworkTab(
                         )
                     }
 
-                    SettingsRowDivider()
+                    if (!autoPilotEnabled) {
+                        SettingsRowDivider()
 
-                    val mediaSummary = if (mediaActiveCount == 0) {
-                        stringResource(R.string.settings_media_summary_off)
+                        val mediaSummary = if (mediaActiveCount == 0) {
+                            stringResource(R.string.settings_media_summary_off)
+                        } else {
+                            stringResource(R.string.settings_media_summary_on, mediaActiveCount)
+                        }
+                        SettingsAccordionRow(
+                            title = stringResource(R.string.settings_acc_media),
+                            isExpanded = isMediaExpanded,
+                            onToggleExpand = { isMediaExpanded = !isMediaExpanded },
+                            summaryText = if (!isMediaExpanded) mediaSummary else null,
+                            summaryColor = if (mediaActiveCount > 0) accent else TextMuted,
+                            accentColor = accent,
+                            leadingIcon = R.drawable.ic_diag_media
+                        ) {
+                            MediaRescueContent(
+                                accentColor = accent,
+                                tlsSplitAllDomains = tlsSplitAllDomains,
+                                wsHttpFallback = wsHttpFallback,
+                                safeSocks5Media = safeSocks5Media,
+                                mediaCdnStripe = mediaCdnStripe,
+                                mediaGatewayMode = mediaGatewayMode,
+                                expandedInfoKey = expandedInfoKey,
+                                onToggleInfo = onToggleInfo,
+                                onDeepInfoClick = onDeepInfoClick
+                            )
+                        }
+
+                        SettingsRowDivider()
+                    }
+                }
+
+                if (isVpnMode || !autoPilotEnabled) {
+                    val advSummary = if (isVpnMode) {
+                        stringResource(R.string.settings_sub_profile)
                     } else {
-                        stringResource(R.string.settings_media_summary_on, mediaActiveCount)
+                        "$speedLabel · ${if (isTlsEnabled) "TLS" else "HTTP"}"
                     }
                     SettingsAccordionRow(
-                        title = stringResource(R.string.settings_acc_media),
-                        isExpanded = isMediaExpanded,
-                        onToggleExpand = { isMediaExpanded = !isMediaExpanded },
-                        summaryText = if (!isMediaExpanded) mediaSummary else null,
-                        summaryColor = if (mediaActiveCount > 0) accent else TextMuted,
+                        title = stringResource(R.string.settings_acc_advanced),
+                        isExpanded = isAdvancedExpanded,
+                        onToggleExpand = { isAdvancedExpanded = !isAdvancedExpanded },
+                        summaryText = if (!isAdvancedExpanded) advSummary else null,
+                        summaryColor = TextMuted,
                         accentColor = accent,
-                        leadingIcon = R.drawable.ic_diag_media
+                        leadingIcon = R.drawable.ic_diag_formula
                     ) {
-                        MediaRescueContent(
+                        AdvancedTuningContent(
+                            isVpnMode = isVpnMode,
+                            isSocks5 = activeMode == SettingsProtocolMode.SOCKS5,
+                            config = config,
                             accentColor = accent,
-                            tlsSplitAllDomains = tlsSplitAllDomains,
-                            wsHttpFallback = wsHttpFallback,
-                            safeSocks5Media = safeSocks5Media,
-                            mediaCdnStripe = mediaCdnStripe,
-                            mediaGatewayMode = mediaGatewayMode,
+                            selectedSpeedPresetName = selectedSpeedPresetName,
+                            onPresetSelect = onPresetSelect,
+                            socks5Optimistic = socks5Optimistic,
+                            onToggleSocks5Optimistic = onToggleSocks5Optimistic,
                             expandedInfoKey = expandedInfoKey,
                             onToggleInfo = onToggleInfo,
-                            onDeepInfoClick = onDeepInfoClick
+                            onDeepInfoClick = onDeepInfoClick,
+                            onRestartProxy = onRestartProxy
                         )
                     }
-
-                    SettingsRowDivider()
-                }
-
-                val advSummary = if (isVpnMode) {
-                    stringResource(R.string.settings_sub_profile)
-                } else {
-                    "$speedLabel · ${if (isTlsEnabled) "TLS" else "HTTP"}"
-                }
-                SettingsAccordionRow(
-                    title = stringResource(R.string.settings_acc_advanced),
-                    isExpanded = isAdvancedExpanded,
-                    onToggleExpand = { isAdvancedExpanded = !isAdvancedExpanded },
-                    summaryText = if (!isAdvancedExpanded) advSummary else null,
-                    summaryColor = TextMuted,
-                    accentColor = accent,
-                    leadingIcon = R.drawable.ic_diag_formula
-                ) {
-                    AdvancedTuningContent(
-                        isVpnMode = isVpnMode,
-                        isSocks5 = activeMode == SettingsProtocolMode.SOCKS5,
-                        config = config,
-                        accentColor = accent,
-                        selectedSpeedPresetName = selectedSpeedPresetName,
-                        onPresetSelect = onPresetSelect,
-                        socks5Optimistic = socks5Optimistic,
-                        onToggleSocks5Optimistic = onToggleSocks5Optimistic,
-                        expandedInfoKey = expandedInfoKey,
-                        onToggleInfo = onToggleInfo,
-                        onDeepInfoClick = onDeepInfoClick,
-                        onRestartProxy = onRestartProxy
-                    )
                 }
             }
         }
@@ -1268,6 +1340,8 @@ private fun MediaRescueContent(
     val app = MirrlyApplication.instance
     val prefs = app.prefsManager
     val config = app.config
+    val autoPilotEnabled by prefs.autoPilotEnabledFlow.collectAsState()
+    val lockedHint = stringResource(R.string.autopilot_manual_locked_hint)
 
     Column(
         modifier = Modifier
@@ -1286,7 +1360,9 @@ private fun MediaRescueContent(
             },
             expandedInfoKey = expandedInfoKey,
             onToggleInfo = onToggleInfo,
-            accentColor = accentColor
+            accentColor = accentColor,
+            enabled = !autoPilotEnabled,
+            lockedHint = lockedHint
         )
         SettingsRowDivider()
         SettingsSwitchRow(
@@ -1300,7 +1376,9 @@ private fun MediaRescueContent(
             },
             expandedInfoKey = expandedInfoKey,
             onToggleInfo = onToggleInfo,
-            accentColor = accentColor
+            accentColor = accentColor,
+            enabled = !autoPilotEnabled,
+            lockedHint = lockedHint
         )
         SettingsRowDivider()
         SettingsSwitchRow(
@@ -1314,7 +1392,9 @@ private fun MediaRescueContent(
             },
             expandedInfoKey = expandedInfoKey,
             onToggleInfo = onToggleInfo,
-            accentColor = accentColor
+            accentColor = accentColor,
+            enabled = !autoPilotEnabled,
+            lockedHint = lockedHint
         )
         SettingsRowDivider()
         SettingsSwitchRow(
@@ -1328,7 +1408,9 @@ private fun MediaRescueContent(
             },
             expandedInfoKey = expandedInfoKey,
             onToggleInfo = onToggleInfo,
-            accentColor = accentColor
+            accentColor = accentColor,
+            enabled = !autoPilotEnabled,
+            lockedHint = lockedHint
         )
         SettingsRowDivider()
 
@@ -1374,7 +1456,7 @@ private fun MediaRescueContent(
                             .clip(RoundedCornerShape(10.dp))
                             .border(1.dp, border, RoundedCornerShape(10.dp))
                             .springPress(onClick = {
-                                if (mediaGatewayMode != modeCode) {
+                                if (!autoPilotEnabled && mediaGatewayMode != modeCode) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     prefs.setMediaGatewayMode(modeCode)
                                     app.saveConfig()
@@ -1473,7 +1555,8 @@ private fun AdvancedTuningContent(
     expandedInfoKey: String?,
     onToggleInfo: (String) -> Unit,
     onDeepInfoClick: (String) -> Unit,
-    onRestartProxy: () -> Unit
+    onRestartProxy: () -> Unit,
+    onOpenAutopilotTab: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -1482,6 +1565,8 @@ private fun AdvancedTuningContent(
 
     val forceMobileMode by prefs.forceMobileModeFlow.collectAsState()
     val dialThrottling by prefs.dialThrottlingFlow.collectAsState()
+    val autoPilotEnabled by prefs.autoPilotEnabledFlow.collectAsState()
+    val lockedHint = stringResource(R.string.autopilot_manual_locked_hint)
     var isAdaptiveQoSEnabled by remember(config.isAdaptiveQoSEnabled) {
         mutableStateOf(config.isAdaptiveQoSEnabled)
     }
@@ -1531,7 +1616,9 @@ private fun AdvancedTuningContent(
                 onCheckedChange = { prefs.setForceMobileModeEnabled(it) },
                 expandedInfoKey = expandedInfoKey,
                 onToggleInfo = onToggleInfo,
-                accentColor = accentColor
+                accentColor = accentColor,
+                enabled = !autoPilotEnabled,
+                lockedHint = lockedHint
             )
             SettingsRowDivider()
             SettingsSwitchRow(
@@ -1542,7 +1629,9 @@ private fun AdvancedTuningContent(
                 onCheckedChange = { prefs.setDialThrottlingEnabled(it) },
                 expandedInfoKey = expandedInfoKey,
                 onToggleInfo = onToggleInfo,
-                accentColor = accentColor
+                accentColor = accentColor,
+                enabled = !autoPilotEnabled,
+                lockedHint = lockedHint
             )
             SettingsRowDivider()
             if (isSocks5) {
@@ -1573,7 +1662,9 @@ private fun AdvancedTuningContent(
             },
             expandedInfoKey = expandedInfoKey,
             onToggleInfo = onToggleInfo,
-            accentColor = accentColor
+            accentColor = accentColor,
+            enabled = isVpnMode || !autoPilotEnabled,
+            lockedHint = if (!isVpnMode) lockedHint else null
         )
 
         if (!isVpnMode) {
@@ -1697,6 +1788,7 @@ private fun AdvancedTuningContent(
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     nagleModeState = mode
                                     config.nagleMode = mode
+                                    prefs.setTcpNoDelayUserOverride(mode)
                                     app.proxyServer.setNagleMode(mode)
                                     app.saveConfig()
                                 })
@@ -1728,6 +1820,8 @@ private fun AdvancedTuningContent(
                 expandedInfoKey = expandedInfoKey,
                 onToggleInfo = onToggleInfo,
                 accentColor = accentColor,
+                enabled = !autoPilotEnabled,
+                lockedHint = lockedHint,
                 onMoreDetailsClick = { onDeepInfoClick("tls_enabled") }
             )
 
@@ -1744,7 +1838,9 @@ private fun AdvancedTuningContent(
                 },
                 expandedInfoKey = expandedInfoKey,
                 onToggleInfo = onToggleInfo,
-                accentColor = accentColor
+                accentColor = accentColor,
+                enabled = !autoPilotEnabled,
+                lockedHint = lockedHint
             )
 
             SettingsRowDivider()
@@ -1761,6 +1857,8 @@ private fun AdvancedTuningContent(
                 expandedInfoKey = expandedInfoKey,
                 onToggleInfo = onToggleInfo,
                 accentColor = accentColor,
+                enabled = !autoPilotEnabled,
+                lockedHint = lockedHint,
                 onMoreDetailsClick = { onDeepInfoClick("flowseal_per_dc") }
             ) {
                 val routes = flowsealDcConfig?.activeRoutes.orEmpty()
@@ -1853,12 +1951,14 @@ private fun AdvancedTuningContent(
                                     RoundedCornerShape(8.dp)
                                 )
                                 .springPress(onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    keepAliveSeconds = seconds
-                                    config.webSocketKeepAliveSeconds = seconds
-                                    prefs.setSocketKeepAliveSeconds(seconds)
-                                    app.proxyServer.applyAdvancedNetworkSettings(webSocketKeepAliveSeconds = seconds)
-                                    app.saveConfig()
+                                    if (!autoPilotEnabled) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        keepAliveSeconds = seconds
+                                        config.webSocketKeepAliveSeconds = seconds
+                                        prefs.setSocketKeepAliveSeconds(seconds)
+                                        app.proxyServer.applyAdvancedNetworkSettings(webSocketKeepAliveSeconds = seconds)
+                                        app.saveConfig()
+                                    }
                                 })
                                 .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
@@ -1915,12 +2015,14 @@ private fun AdvancedTuningContent(
                                 RoundedCornerShape(8.dp)
                             )
                             .springPress(onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                happyEyeballsDelay = delayMs
-                                config.happyEyeballsDelayMs = delayMs
-                                prefs.setHappyEyeballsDelayMs(delayMs)
-                                app.proxyServer.applyAdvancedNetworkSettings(happyEyeballsDelayMs = delayMs)
-                                app.saveConfig()
+                                if (!autoPilotEnabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    happyEyeballsDelay = delayMs
+                                    config.happyEyeballsDelayMs = delayMs
+                                    prefs.setHappyEyeballsDelayMs(delayMs)
+                                    app.proxyServer.applyAdvancedNetworkSettings(happyEyeballsDelayMs = delayMs)
+                                    app.saveConfig()
+                                }
                             })
                             .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center
@@ -1980,14 +2082,16 @@ private fun AdvancedTuningContent(
                                 RoundedCornerShape(8.dp)
                             )
                             .springPress(onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                ipFamilyPref = prefKey
-                                config.ipFamilyPreferenceName = prefKey
-                                prefs.setIpFamilyPreference(prefKey)
-                                app.proxyServer.applyAdvancedNetworkSettings(
-                                    ipFamilyPreference = config.ipFamilyPreference
-                                )
-                                app.saveConfig()
+                                if (!autoPilotEnabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    ipFamilyPref = prefKey
+                                    config.ipFamilyPreferenceName = prefKey
+                                    prefs.setIpFamilyPreference(prefKey)
+                                    app.proxyServer.applyAdvancedNetworkSettings(
+                                        ipFamilyPreference = config.ipFamilyPreference
+                                    )
+                                    app.saveConfig()
+                                }
                             })
                             .padding(vertical = 8.dp, horizontal = 2.dp),
                         contentAlignment = Alignment.Center

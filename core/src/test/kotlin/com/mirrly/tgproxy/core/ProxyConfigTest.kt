@@ -167,11 +167,11 @@ class ProxyConfigTest {
     }
 
     @Test
-    fun testDefaultNagleModeIsEnabled() {
+    fun testDefaultNagleModeIsDisabled() {
         val config = ProxyConfig()
-        assertEquals(NagleMode.ENABLED, config.nagleMode)
-        assertEquals(NagleMode.ENABLED.name, config.tcpNoDelayModeName)
-        assertFalse(config.tcpNoDelay)
+        assertEquals(NagleMode.DISABLED, config.nagleMode)
+        assertEquals(NagleMode.DISABLED.name, config.tcpNoDelayModeName)
+        assertTrue(config.tcpNoDelay)
         assertEquals("Включен", NagleMode.ENABLED.displayName)
         assertEquals("Выключен", NagleMode.DISABLED.displayName)
     }
@@ -189,7 +189,8 @@ class ProxyConfigTest {
         val server = LocalProxyServer(config)
 
         val mtprotoUrlInitial = server.getTelegramProxyUrl()
-        assertTrue(mtprotoUrlInitial.contains("secret=$originalSecret"))
+        val expectedUrlSecret = config.getSecretWithPrefix()
+        assertTrue(mtprotoUrlInitial.contains("secret=$expectedUrlSecret"))
 
         // Switch to SOCKS5
         config.proxyModeName = ProxyMode.SOCKS5.name
@@ -564,12 +565,12 @@ class ProxyConfigTest {
     }
 
     @Test
-    fun testIsVpnTlsEnabledDefaultsToTrueAndCanBeDisabled() {
+    fun testIsVpnTlsEnabledDefaultsToFalseAndCanBeEnabled() {
         val defaultConfig = ProxyConfig()
-        assertTrue(defaultConfig.isVpnTlsEnabled)
+        assertFalse(defaultConfig.isVpnTlsEnabled)
 
-        val vpnTlsOffConfig = ProxyConfig(isVpnTlsEnabled = false)
-        assertFalse(vpnTlsOffConfig.isVpnTlsEnabled)
+        val vpnTlsOnConfig = ProxyConfig(isVpnTlsEnabled = true)
+        assertTrue(vpnTlsOnConfig.isVpnTlsEnabled)
     }
 
     @Test

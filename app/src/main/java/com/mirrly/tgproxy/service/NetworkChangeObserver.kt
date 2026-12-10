@@ -8,7 +8,10 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import com.mirrly.tgproxy.core.NetworkCapabilityPolicy
+import com.mirrly.tgproxy.core.NetworkCapabilitySignal
 import com.mirrly.tgproxy.core.NetworkEnvironment
+import com.mirrly.tgproxy.core.NetworkLinkSignal
 import com.mirrly.tgproxy.core.NetworkTransport
 import java.util.concurrent.atomic.AtomicLong
 
@@ -146,34 +149,44 @@ class NetworkChangeObserver(
         mainHandler.postDelayed(runnable, delayMs)
     }
 
+    private fun NetworkCapabilities.toSignal(): NetworkCapabilitySignal = NetworkCapabilitySignal(
+        hasInternet = hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+        isVpn = hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+        hasWifi = hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+        hasEthernet = hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET),
+        hasCellular = hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
+        isValidated = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+            hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+        isNotSuspended = Build.VERSION.SDK_INT < Build.VERSION_CODES.P ||
+            hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED),
+        isNotMetered = hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
+        isNotRoaming = Build.VERSION.SDK_INT < Build.VERSION_CODES.P ||
+            hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING),
+        isNotCongested = Build.VERSION.SDK_INT < Build.VERSION_CODES.P ||
+            hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_CONGESTED),
+        linkDownstreamBandwidthKbps = linkDownstreamBandwidthKbps,
+        linkUpstreamBandwidthKbps = linkUpstreamBandwidthKbps
+    )
+
+    private fun LinkProperties.toSignal(): NetworkLinkSignal = NetworkLinkSignal(
+        hostAddresses = linkAddresses.mapNotNull { it.address?.hostAddress },
+        gatewayAddresses = routes.mapNotNull { it.gateway?.hostAddress },
+        dnsAddresses = dnsServers.mapNotNull { it.hostAddress },
+        interfaceName = interfaceName.orEmpty(),
+        domains = domains.orEmpty()
+    )
+
     /** Проверяет, что сеть полностью готова (INTERNET + VALIDATED + NOT_SUSPENDED). */
-    private fun hasUsableInternet(caps: NetworkCapabilities): Boolean {
-        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return false
-        val isVpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) && !isVpn
-        ) return false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED) && !isVpn
-        ) return false
-        return true
-    }
+    private fun hasUsableInternet(caps: NetworkCapabilities): Boolean =
+        NetworkCapabilityPolicy.hasUsableInternet(caps.toSignal())
 
     /** Проверяет наличие INTERNET + VALIDATED (без NOT_SUSPENDED — для детекции Suspend). */
-    private fun isValidated(caps: NetworkCapabilities): Boolean {
-        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return false
-        val isVpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) && !isVpn
-        ) return false
-        return true
-    }
+    private fun isValidated(caps: NetworkCapabilities): Boolean =
+        NetworkCapabilityPolicy.isValidated(caps.toSignal())
 
-    /** Проверяет флаг NOT_SUSPENDED (только API >= P). */
-    private fun isNotSuspended(caps: NetworkCapabilities): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return true
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)
-    }
+    /** Проверяет флаг NOT_SUSPENDED (только API >= P; для TRANSPORT_VPN не блокирует трафик). */
+    private fun isNotSuspended(caps: NetworkCapabilities): Boolean =
+        NetworkCapabilityPolicy.isNotSuspended(caps.toSignal())
 
     fun isWifiActive(): Boolean {
         synchronized(stateLock) {
@@ -187,149 +200,38 @@ class NetworkChangeObserver(
         com.mirrly.tgproxy.MirrlyApplication.instance.prefsManager.isForceMobileModeEnabled()
     } catch (_: Exception) { false }
 
-    private fun isMobileHotspot(lp: LinkProperties?): Boolean {
-        if (isForcedMobile()) return true
-        val targetLp = lp ?: currentLinkProperties
-        val caps = currentCapabilities
+    private fun isMobileHotspot(
+        lp: LinkProperties?,
+        caps: NetworkCapabilities? = currentCapabilities
+    ): Boolean = NetworkCapabilityPolicy.isMobileHotspot(
+        signal = caps?.toSignal(),
+        link = (lp ?: currentLinkProperties)?.toSignal(),
+        forcedMobile = isForcedMobile()
+    )
 
-        // 1. Android automatically flags mobile hotspots / tethering as METERED
-        if (caps != null && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) {
-            return true
-        }
+    private fun extractNetworkTypeName(caps: NetworkCapabilities): String =
+        NetworkCapabilityPolicy.extractNetworkTypeName(
+            signal = caps.toSignal(),
+            link = currentLinkProperties?.toSignal(),
+            forcedMobile = isForcedMobile()
+        )
 
-        if (targetLp != null) {
-            val hotspotPrefixes = arrayOf(
-                "192.168.43.",  // Android AOSP default
-                "192.168.42.",  // USB tethering
-                "192.168.44.",  // Alternative tethering
-                "192.168.49.",  // Wi-Fi Direct
-                "192.168.50.",  // Xiaomi / Redmi tethering
-                "192.168.137.", // Windows / Xiaomi tethering
-                "192.168.173.", // Xiaomi tethering
-                "192.168.225.", // Jio / Spreadtrum / Mediatek tethering (Redmi 9A)
-                "192.168.240.", // MediaTek custom tethering
-                "192.168.241.", // MediaTek custom tethering
-                "192.168.242.", // MediaTek custom tethering
-                "172.20.10.",   // iOS Personal Hotspot
-                "172.20.",      // Mobile hotspot class B
-                "10.42.0."      // Linux network-manager hotspot
-            )
-            for (addr in targetLp.linkAddresses) {
-                val ip = addr.address.hostAddress ?: continue
-                if (hotspotPrefixes.any { ip.startsWith(it) }) {
-                    return true
-                }
-            }
-            for (route in targetLp.routes) {
-                val gw = route.gateway?.hostAddress ?: continue
-                if (hotspotPrefixes.any { gw.startsWith(it) }) {
-                    return true
-                }
-            }
-
-            // 2. Cellular operator DNS identification (MTS, MegaFon, Beeline, Tele2, Yota)
-            val cellularDnsPrefixes = arrayOf(
-                "217.66.",   // MTS IPv4
-                "83.149.",   // MegaFon IPv4
-                "217.118.",  // Beeline IPv4
-                "212.1.",    // Tele2 IPv4
-                "109.105."   // Yota IPv4
-            )
-            for (dns in targetLp.dnsServers) {
-                val dnsIp = dns.hostAddress ?: continue
-                if (cellularDnsPrefixes.any { dnsIp.startsWith(it) }) {
-                    return true
-                }
-            }
-
-            // 3. Cellular operator IPv6 prefix detection (SLAAC / RA handed out by mobile tethering)
-            val cellularIpv6Prefixes = arrayOf(
-                "2a02:2698:", // MTS IPv6
-                "2a02:269c:", // MTS IPv6
-                "2a02:2168:", // MegaFon IPv6
-                "2a00:1028:", // Beeline IPv6
-                "2a00:1fa"    // Tele2 IPv6
-            )
-            for (addr in targetLp.linkAddresses) {
-                val ip = addr.address.hostAddress?.lowercase() ?: continue
-                if (cellularIpv6Prefixes.any { ip.startsWith(it) }) {
-                    return true
-                }
-            }
-            for (route in targetLp.routes) {
-                val gw = route.gateway?.hostAddress?.lowercase() ?: continue
-                if (cellularIpv6Prefixes.any { gw.startsWith(it) }) {
-                    return true
-                }
-            }
-
-            // 4. Tethering and modem virtual interface signatures
-            val iface = targetLp.interfaceName?.lowercase() ?: ""
-            if (iface.contains("rndis") || iface.contains("p2p") || iface.contains("bt-pan") ||
-                iface.contains("swlan") || iface.contains("ap0") || iface.contains("usb") ||
-                iface.contains("ncm") || iface.contains("cdc")) {
-                return true
-            }
-
-            // 5. Operator domain signatures in DHCP options
-            val domains = targetLp.domains?.lowercase() ?: ""
-            if (domains.contains("mts") || domains.contains("megafon") ||
-                domains.contains("beeline") || domains.contains("tele2")) {
-                return true
-            }
-        }
-        return false
-    }
-
-    private fun extractNetworkTypeName(caps: NetworkCapabilities): String {
-        val isHotspot = isMobileHotspot(currentLinkProperties)
-        return when {
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> {
-                if (isHotspot) "Mobile Hotspot (LTE/5G)" else "Wi-Fi"
-            }
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile LTE/5G"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> {
-                if (isWifiActive()) {
-                    if (isHotspot) "Mobile Hotspot (LTE/5G)" else "Wi-Fi"
-                } else "VPN"
-            }
-            else -> "Active Network"
-        }
-    }
-
-    private fun extractTransport(caps: NetworkCapabilities): NetworkTransport {
-        val isHotspot = isMobileHotspot(currentLinkProperties)
-        return when {
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> {
-                if (isHotspot) NetworkTransport.CELLULAR else NetworkTransport.WIFI
-            }
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> NetworkTransport.ETHERNET
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> NetworkTransport.CELLULAR
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> NetworkTransport.VPN
-            else -> NetworkTransport.OTHER
-        }
-    }
+    private fun extractTransport(caps: NetworkCapabilities): NetworkTransport =
+        NetworkCapabilityPolicy.extractTransport(
+            signal = caps.toSignal(),
+            link = currentLinkProperties?.toSignal(),
+            forcedMobile = isForcedMobile()
+        )
 
     private fun buildEnvironment(
         caps: NetworkCapabilities,
         state: NetworkState
-    ): NetworkEnvironment {
-        val isHotspot = isMobileHotspot(currentLinkProperties)
-        val transport = extractTransport(caps)
-        val isMetered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) || isHotspot
-        return NetworkEnvironment(
-            validated = isValidated(caps),
-            suspended = state == NetworkState.SUSPENDED || !isNotSuspended(caps),
-            metered = isMetered,
-            roaming = transport == NetworkTransport.CELLULAR &&
-                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING),
-            congested = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_CONGESTED),
-            transport = transport,
-            estimatedDownKbps = ((caps.linkDownstreamBandwidthKbps.coerceAtLeast(0) + 2500) / 5000) * 5000,
-            estimatedUpKbps = ((caps.linkUpstreamBandwidthKbps.coerceAtLeast(0) + 2500) / 5000) * 5000
-        )
-    }
+    ): NetworkEnvironment = NetworkCapabilityPolicy.buildEnvironment(
+        signal = caps.toSignal(),
+        link = currentLinkProperties?.toSignal(),
+        forcedMobile = isForcedMobile(),
+        isStateSuspended = state == NetworkState.SUSPENDED
+    )
 
     // -------------------------------------------------------------------------
     // Public API
@@ -350,6 +252,10 @@ class NetworkChangeObserver(
                 synchronized(stateLock) {
                     val hadStableNetwork = lastReportedNetwork != null &&
                         currentState == NetworkState.VALIDATED_STABLE
+                    if (currentDefaultNetwork != network) {
+                        currentCapabilities = null
+                        currentLinkProperties = null
+                    }
                     currentDefaultNetwork = network
                     currentState = NetworkState.AVAILABLE_UNVALIDATED
 

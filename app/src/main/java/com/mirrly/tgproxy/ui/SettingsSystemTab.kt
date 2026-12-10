@@ -135,12 +135,6 @@ fun SettingsSystemTab(
     var batteryGuardThreshold by remember(app.config.batteryGuardThreshold) {
         mutableStateOf(app.config.batteryGuardThreshold)
     }
-    var batteryGuardStopOnPowerSave by remember(app.config.batteryGuardStopOnPowerSave) {
-        mutableStateOf(app.config.batteryGuardStopOnPowerSave)
-    }
-    val isAlarmClockWatchdogEnabled by prefs.isAlarmClockWatchdogEnabledFlow.collectAsState()
-    val isCpuAntiFreezeEnabled by prefs.isCpuAntiFreezeEnabledFlow.collectAsState()
-    val isTrafficPulseEnabled by prefs.isTrafficPulseEnabledFlow.collectAsState()
     val oemBrandName = remember { OemAutostartHelper.getOemBrandName() }
     val isOemAutostartSupported = remember { OemAutostartHelper.isOemAutostartSupported() }
 
@@ -394,29 +388,6 @@ fun SettingsSystemTab(
                                     }
                                 }
                             }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.settings_battery_android_saver),
-                                    color = TextWhite.copy(alpha = 0.9f),
-                                    fontSize = 12.sp,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 8.dp)
-                                )
-                                InertialSpringSwitch(
-                                    checked = batteryGuardStopOnPowerSave,
-                                    activeColor = accent,
-                                    onCheckedChange = { checked ->
-                                        batteryGuardStopOnPowerSave = checked
-                                        app.config.batteryGuardStopOnPowerSave = checked
-                                        app.saveConfig()
-                                    }
-                                )
-                            }
                         }
 
                         SettingsRowDivider()
@@ -434,65 +405,6 @@ fun SettingsSystemTab(
                             onToggleInfo = onToggleInfo,
                             accentColor = accent,
                             leadingIcon = R.drawable.ic_flash_off
-                        )
-
-                        SettingsRowDivider()
-
-                        SettingsSwitchRow(
-                            rowKey = "sys_watchdog",
-                            title = stringResource(R.string.settings_watchdog_alarm_title),
-                            inlineDesc = stringResource(R.string.settings_inline_watchdog),
-                            checked = isAlarmClockWatchdogEnabled,
-                            onCheckedChange = { checked ->
-                                app.config.isAlarmClockWatchdogEnabled = checked
-                                app.saveConfig()
-                                if (prefs.isProxyActive() || prefs.isVpnModeEnabled()) {
-                                    ProxyResurrectionManager.startWatchdog(context)
-                                }
-                            },
-                            expandedInfoKey = expandedInfoKey,
-                            onToggleInfo = onToggleInfo,
-                            accentColor = accent,
-                            leadingIcon = R.drawable.ic_watchdog_clock,
-                            extraHint = stringResource(R.string.settings_watchdog_alarm_firmware)
-                        )
-
-                        SettingsRowDivider()
-
-                        SettingsSwitchRow(
-                            rowKey = "sys_cpu_antifreeze",
-                            title = stringResource(R.string.settings_cpu_antifreeze_title),
-                            inlineDesc = stringResource(R.string.settings_inline_cpu_antifreeze),
-                            checked = isCpuAntiFreezeEnabled,
-                            onCheckedChange = { checked ->
-                                app.config.isCpuAntiFreezeEnabled = checked
-                                app.saveConfig()
-                                ProxyForegroundService.applyCpuAntiFreezeDirectly(checked)
-                            },
-                            expandedInfoKey = expandedInfoKey,
-                            onToggleInfo = onToggleInfo,
-                            accentColor = accent,
-                            leadingIcon = R.drawable.ic_cpu_antifreeze,
-                            extraHint = stringResource(R.string.settings_cpu_antifreeze_firmware)
-                        )
-
-                        SettingsRowDivider()
-
-                        SettingsSwitchRow(
-                            rowKey = "sys_traffic_pulse",
-                            title = stringResource(R.string.settings_traffic_pulse_title),
-                            inlineDesc = stringResource(R.string.settings_inline_traffic_pulse),
-                            checked = isTrafficPulseEnabled,
-                            onCheckedChange = { checked ->
-                                app.config.isTrafficPulseEnabled = checked
-                                app.saveConfig()
-                                ProxyForegroundService.applyTrafficPulseDirectly(checked)
-                            },
-                            expandedInfoKey = expandedInfoKey,
-                            onToggleInfo = onToggleInfo,
-                            accentColor = accent,
-                            leadingIcon = R.drawable.ic_traffic_pulse,
-                            extraHint = stringResource(R.string.settings_traffic_pulse_firmware)
                         )
 
                         SettingsRowDivider()

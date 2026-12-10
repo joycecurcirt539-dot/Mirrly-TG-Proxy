@@ -50,7 +50,29 @@ class MasqueAndProxyForegroundContractTest {
         val whenIdx = onStartBody.indexOf("when (action)")
 
         assertTrue("onStartCommand must promote to foreground before action dispatch", promoteIdx in 0 until whenIdx)
+        assertTrue("onStartCommand must abort with stopSelf if foreground promotion fails", onStartBody.contains("!promoteToForeground(") && onStartBody.contains("stopSelf()"))
         assertTrue("Duplicate start requests must be ignored while startJob is active", onStartBody.contains("if (startJob?.isActive == true)"))
         assertTrue("restartIfRunning must tag EXTRA_STARTED_AS_FOREGROUND", src.contains("EXTRA_STARTED_AS_FOREGROUND"))
+    }
+
+    @Test
+    fun masqueVpnServiceAbortsOnPromotionFailureAndGuardsIdleRestart() {
+        val src = locateFile("src/main/java/com/mirrly/tgproxy/service/masque/MasqueVpnService.kt")
+        val onStartIdx = src.indexOf("override fun onStartCommand(")
+        val onRevokeIdx = src.indexOf("override fun onRevoke()", onStartIdx)
+        val onStartBody = src.substring(onStartIdx, onRevokeIdx)
+
+        assertTrue(onStartBody.contains("!startForegroundCompat("))
+        assertTrue(onStartBody.contains("stopSelf()"))
+
+        val compatIdx = src.indexOf("private fun startForegroundCompat(")
+        val stopCompatIdx = src.indexOf("private fun stopForegroundSafely()", compatIdx)
+        val compatBody = src.substring(compatIdx, stopCompatIdx)
+        assertTrue(compatBody.contains("catch (ise: IllegalStateException)"))
+        assertTrue(compatBody.contains("ForegroundServiceStartNotAllowedException"))
+
+        val restartIdx = src.indexOf("fun restart(context: Context)")
+        val restartBody = src.substring(restartIdx)
+        assertTrue(restartBody.contains("!isRunning && _vpnState.value == VpnUiState.DISCONNECTED"))
     }
 }

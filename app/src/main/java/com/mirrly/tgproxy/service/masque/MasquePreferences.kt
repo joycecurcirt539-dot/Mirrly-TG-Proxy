@@ -18,6 +18,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class DomainDnsRule(
+    val domain: String,
+    val dnsTarget: String
+)
+
+data class AppDnsRule(
+    val packageName: String,
+    val appLabel: String,
+    val dnsTarget: String,
+    val customDomains: List<String> = emptyList()
+)
+
 /**
  * Completely isolated settings store for Cloudflare WARP MASQUE VPN.
  * Stored in its own SharedPreferences XML ("mirrly_masque_prefs") so neither
@@ -69,6 +81,18 @@ class MasquePreferences private constructor(context: Context) {
 
     private val _customSmartDomainsFlow = MutableStateFlow(getCustomSmartDomains())
     val customSmartDomainsFlow: StateFlow<Set<String>> = _customSmartDomainsFlow.asStateFlow()
+
+    private val _gamesDnsPresetFlow = MutableStateFlow(getGamesDnsPreset())
+    val gamesDnsPresetFlow: StateFlow<String> = _gamesDnsPresetFlow.asStateFlow()
+
+    private val _gamesCustomDnsEndpointFlow = MutableStateFlow(getGamesCustomDnsEndpoint())
+    val gamesCustomDnsEndpointFlow: StateFlow<String> = _gamesCustomDnsEndpointFlow.asStateFlow()
+
+    private val _domainDnsRulesFlow = MutableStateFlow(getDomainDnsRules())
+    val domainDnsRulesFlow: StateFlow<List<DomainDnsRule>> = _domainDnsRulesFlow.asStateFlow()
+
+    private val _appDnsRulesFlow = MutableStateFlow(getAppDnsRules())
+    val appDnsRulesFlow: StateFlow<List<AppDnsRule>> = _appDnsRulesFlow.asStateFlow()
 
     fun getTransportPolicy(): String =
         prefs.getString(KEY_TRANSPORT_POLICY, TRANSPORT_AUTO) ?: TRANSPORT_AUTO
@@ -173,31 +197,31 @@ class MasquePreferences private constructor(context: Context) {
         _dnsModeFlow.value = normalized
     }
 
-    fun getDnsPreset(): String {
-        val raw = prefs.getString(KEY_DNS_PRESET, DNS_PRESET_AUTO) ?: DNS_PRESET_AUTO
-        return when (raw) {
-            DNS_PRESET_AUTO,
-            DNS_PRESET_WEBSHIFT,
-            DNS_PRESET_MALW,
-            DNS_PRESET_DNS_AI,
-            DNS_PRESET_MAGICDNS,
-            DNS_PRESET_CUSTOM -> raw
-            else -> DNS_PRESET_AUTO
-        }
-    }
+    fun getDnsPreset(): String =
+        normalizeMainDnsPreset(prefs.getString(KEY_DNS_PRESET, DNS_PRESET_AUTO) ?: DNS_PRESET_AUTO)
 
     fun setDnsPreset(preset: String) {
-        val normalized = when (preset) {
-            DNS_PRESET_AUTO,
-            DNS_PRESET_WEBSHIFT,
-            DNS_PRESET_MALW,
-            DNS_PRESET_DNS_AI,
-            DNS_PRESET_MAGICDNS,
-            DNS_PRESET_CUSTOM -> preset
-            else -> DNS_PRESET_AUTO
-        }
+        val normalized = normalizeMainDnsPreset(preset)
         prefs.edit().putString(KEY_DNS_PRESET, normalized).apply()
         _dnsPresetFlow.value = normalized
+    }
+
+    fun getGamesDnsPreset(): String =
+        normalizeGamesDnsPreset(prefs.getString(KEY_GAMES_DNS_PRESET, DNS_PRESET_NULLSPROXY) ?: DNS_PRESET_NULLSPROXY)
+
+    fun setGamesDnsPreset(preset: String) {
+        val normalized = normalizeGamesDnsPreset(preset)
+        prefs.edit().putString(KEY_GAMES_DNS_PRESET, normalized).apply()
+        _gamesDnsPresetFlow.value = normalized
+    }
+
+    fun getGamesCustomDnsEndpoint(): String =
+        prefs.getString(KEY_GAMES_CUSTOM_DNS_ENDPOINT, "") ?: ""
+
+    fun setGamesCustomDnsEndpoint(endpoint: String) {
+        val sanitized = endpoint.trim()
+        prefs.edit().putString(KEY_GAMES_CUSTOM_DNS_ENDPOINT, sanitized).apply()
+        _gamesCustomDnsEndpointFlow.value = sanitized
     }
 
     fun getCustomDnsEndpoint(): String =
@@ -255,12 +279,60 @@ class MasquePreferences private constructor(context: Context) {
         _customSmartDomainsFlow.value = updated
     }
 
+    fun getDomainDnsRules(): List<DomainDnsRule> =
+        decodeDomainDnsRulesJson(prefs.getString(KEY_DOMAIN_DNS_RULES, "").orEmpty())
+
+    fun setDomainDnsRules(rules: List<DomainDnsRule>) {
+        val sanitized = sanitizeDomainDnsRules(rules)
+        prefs.edit().putString(KEY_DOMAIN_DNS_RULES, encodeDomainDnsRulesJson(sanitized)).apply()
+        _domainDnsRulesFlow.value = sanitized
+    }
+
+    fun upsertDomainDnsRule(rawDomain: String, dnsTarget: String): Boolean {
+        val normDomain = GameAppDnsCatalog.normalizeDomainHost(rawDomain) ?: return false
+        if (!GameAppDnsCatalog.isValidRuleTarget(dnsTarget)) return false
+        val updated = getDomainDnsRules()
+            .filterNot { it.domain == normDomain }
+            .toMutableList()
+        updated.add(0, DomainDnsRule(domain = normDomain, dnsTarget = dnsTarget.trim()))
+        setDomainDnsRules(updated)
+        return true
+    }
+
+    fun removeDomainDnsRule(domain: String) {
+        val norm = GameAppDnsCatalog.normalizeDomainHost(domain) ?: domain.trim().lowercase()
+        setDomainDnsRules(getDomainDnsRules().filterNot { it.domain == norm })
+    }
+
+    fun getAppDnsRules(): List<AppDnsRule> =
+        decodeAppDnsRulesJson(prefs.getString(KEY_APP_DNS_RULES, "").orEmpty())
+
+    fun setAppDnsRules(rules: List<AppDnsRule>) {
+        val sanitized = sanitizeAppDnsRules(rules)
+        prefs.edit().putString(KEY_APP_DNS_RULES, encodeAppDnsRulesJson(sanitized)).apply()
+        _appDnsRulesFlow.value = sanitized
+    }
+
     fun buildEngineConfigJson(): String {
         val categoriesArray = JSONArray().apply {
             getEnabledDnsCategories().forEach { put(it) }
         }
         val customDomainsArray = JSONArray().apply {
             getCustomSmartDomains().forEach { put(it) }
+        }
+        val effectiveDomainRules = buildEffectiveDomainRules(
+            appRules = getAppDnsRules(),
+            domainRules = getDomainDnsRules()
+        )
+        val domainRulesArray = JSONArray().apply {
+            effectiveDomainRules.forEach { rule ->
+                put(
+                    JSONObject().apply {
+                        put("domain", rule.domain)
+                        put("target", rule.dnsTarget)
+                    }
+                )
+            }
         }
         return JSONObject().apply {
             put("transport", getTransportPolicy())
@@ -272,8 +344,11 @@ class MasquePreferences private constructor(context: Context) {
             put("dnsMode", getDnsMode())
             put("dnsPreset", getDnsPreset())
             put("customDnsEndpoint", getCustomDnsEndpoint())
+            put("gamesDnsPreset", getGamesDnsPreset())
+            put("gamesCustomDnsEndpoint", getGamesCustomDnsEndpoint())
             put("enabledDnsCategories", categoriesArray)
             put("customSmartDomains", customDomainsArray)
+            put("domainRules", domainRulesArray)
         }.toString()
     }
 
@@ -294,6 +369,10 @@ class MasquePreferences private constructor(context: Context) {
         private const val KEY_CUSTOM_DNS_ENDPOINT = "masque_custom_dns_endpoint"
         private const val KEY_ENABLED_DNS_CATEGORIES = "masque_enabled_dns_categories"
         private const val KEY_CUSTOM_SMART_DOMAINS = "masque_custom_smart_domains"
+        private const val KEY_GAMES_DNS_PRESET = "masque_games_dns_preset"
+        private const val KEY_GAMES_CUSTOM_DNS_ENDPOINT = "masque_games_custom_dns_endpoint"
+        private const val KEY_DOMAIN_DNS_RULES = "masque_domain_dns_rules"
+        private const val KEY_APP_DNS_RULES = "masque_app_dns_rules"
 
         const val TRANSPORT_AUTO = "auto"
         const val TRANSPORT_HTTP3 = "http3"
@@ -319,7 +398,185 @@ class MasquePreferences private constructor(context: Context) {
         const val DNS_PRESET_MALW = "malw"
         const val DNS_PRESET_DNS_AI = "dns_ai"
         const val DNS_PRESET_MAGICDNS = "magicdns"
+        const val DNS_PRESET_ASTRACAT = "astracat"
+        const val DNS_PRESET_NULLSPROXY = "nullsproxy"
+        const val DNS_PRESET_GAME_AUTO = "game_auto"
         const val DNS_PRESET_CUSTOM = "custom"
+        const val DNS_TARGET_DIRECT = "direct"
+
+        const val MAX_DOMAIN_RULES = 256
+
+        fun normalizeMainDnsPreset(raw: String): String = when (raw.trim().lowercase()) {
+            DNS_PRESET_AUTO,
+            DNS_PRESET_WEBSHIFT,
+            DNS_PRESET_MALW,
+            DNS_PRESET_DNS_AI,
+            DNS_PRESET_MAGICDNS,
+            DNS_PRESET_ASTRACAT,
+            DNS_PRESET_CUSTOM -> raw.trim().lowercase()
+            else -> DNS_PRESET_AUTO
+        }
+
+        fun normalizeGamesDnsPreset(raw: String): String = when (raw.trim().lowercase()) {
+            DNS_PRESET_NULLSPROXY -> DNS_PRESET_NULLSPROXY
+            DNS_PRESET_WEBSHIFT -> DNS_PRESET_WEBSHIFT
+            DNS_PRESET_GAME_AUTO,
+            DNS_PRESET_AUTO -> DNS_PRESET_GAME_AUTO
+            DNS_PRESET_CUSTOM -> DNS_PRESET_CUSTOM
+            else -> DNS_PRESET_NULLSPROXY
+        }
+
+        fun sanitizeDomainDnsRules(rules: List<DomainDnsRule>): List<DomainDnsRule> {
+            val map = LinkedHashMap<String, DomainDnsRule>()
+            for (rule in rules) {
+                val normDomain = GameAppDnsCatalog.normalizeDomainHost(rule.domain) ?: continue
+                val target = rule.dnsTarget.trim()
+                if (!GameAppDnsCatalog.isValidRuleTarget(target)) continue
+                val normalizedTarget = if (GameAppDnsCatalog.isBuiltInTargetId(target)) {
+                    target.lowercase()
+                } else {
+                    target
+                }
+                if (!map.containsKey(normDomain)) {
+                    map[normDomain] = DomainDnsRule(normDomain, normalizedTarget)
+                }
+                if (map.size >= MAX_DOMAIN_RULES) break
+            }
+            return map.values.toList()
+        }
+
+        fun sanitizeAppDnsRules(rules: List<AppDnsRule>): List<AppDnsRule> {
+            val map = LinkedHashMap<String, AppDnsRule>()
+            for (rule in rules) {
+                val pkg = rule.packageName.trim()
+                if (pkg.isEmpty()) continue
+                val target = rule.dnsTarget.trim()
+                if (!GameAppDnsCatalog.isValidRuleTarget(target)) continue
+                val normalizedTarget = if (GameAppDnsCatalog.isBuiltInTargetId(target)) {
+                    target.lowercase()
+                } else {
+                    target
+                }
+                val cleanCustomDomains = rule.customDomains
+                    .mapNotNull { GameAppDnsCatalog.normalizeDomainHost(it) }
+                    .distinct()
+                val label = rule.appLabel.trim().ifEmpty {
+                    GameAppDnsCatalog.findProfile(pkg)?.defaultLabel ?: pkg
+                }
+                if (!map.containsKey(pkg.lowercase())) {
+                    map[pkg.lowercase()] = AppDnsRule(
+                        packageName = pkg,
+                        appLabel = label,
+                        dnsTarget = normalizedTarget,
+                        customDomains = cleanCustomDomains
+                    )
+                }
+            }
+            return map.values.toList()
+        }
+
+        fun buildEffectiveDomainRules(
+            appRules: List<AppDnsRule>,
+            domainRules: List<DomainDnsRule>
+        ): List<DomainDnsRule> {
+            val explicit = sanitizeDomainDnsRules(domainRules)
+            val explicitByDomain = LinkedHashMap<String, DomainDnsRule>(explicit.size)
+            for (rule in explicit) {
+                explicitByDomain[rule.domain] = rule
+            }
+
+            val derivedByDomain = LinkedHashMap<String, DomainDnsRule>()
+            for (appRule in sanitizeAppDnsRules(appRules)) {
+                val domains = (GameAppDnsCatalog.domainsForPackage(appRule.packageName) + appRule.customDomains)
+                    .mapNotNull { GameAppDnsCatalog.normalizeDomainHost(it) }
+                    .distinct()
+                for (domain in domains) {
+                    if (!explicitByDomain.containsKey(domain)) {
+                        derivedByDomain[domain] = DomainDnsRule(domain, appRule.dnsTarget)
+                    }
+                }
+            }
+
+            val out = ArrayList<DomainDnsRule>(MAX_DOMAIN_RULES)
+            for (rule in explicitByDomain.values) {
+                if (out.size >= MAX_DOMAIN_RULES) break
+                out.add(rule)
+            }
+            for (rule in derivedByDomain.values) {
+                if (out.size >= MAX_DOMAIN_RULES) break
+                out.add(rule)
+            }
+            return out
+        }
+
+        fun encodeDomainDnsRulesJson(rules: List<DomainDnsRule>): String {
+            val arr = JSONArray()
+            for (r in rules) {
+                arr.put(
+                    JSONObject().apply {
+                        put("domain", r.domain)
+                        put("target", r.dnsTarget)
+                    }
+                )
+            }
+            return arr.toString()
+        }
+
+        fun decodeDomainDnsRulesJson(raw: String): List<DomainDnsRule> {
+            if (raw.isBlank()) return emptyList()
+            return try {
+                val arr = JSONArray(raw)
+                val out = ArrayList<DomainDnsRule>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val domain = obj.optString("domain", "")
+                    val target = obj.optString("target", "")
+                    out.add(DomainDnsRule(domain, target))
+                }
+                sanitizeDomainDnsRules(out)
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
+
+        fun encodeAppDnsRulesJson(rules: List<AppDnsRule>): String {
+            val arr = JSONArray()
+            for (r in rules) {
+                arr.put(
+                    JSONObject().apply {
+                        put("packageName", r.packageName)
+                        put("appLabel", r.appLabel)
+                        put("target", r.dnsTarget)
+                        put("customDomains", JSONArray(r.customDomains))
+                    }
+                )
+            }
+            return arr.toString()
+        }
+
+        fun decodeAppDnsRulesJson(raw: String): List<AppDnsRule> {
+            if (raw.isBlank()) return emptyList()
+            return try {
+                val arr = JSONArray(raw)
+                val out = ArrayList<AppDnsRule>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val pkg = obj.optString("packageName", "")
+                    val label = obj.optString("appLabel", "")
+                    val target = obj.optString("target", "")
+                    val domainsJson = obj.optJSONArray("customDomains")
+                    val customDomains = if (domainsJson != null) {
+                        List(domainsJson.length()) { idx -> domainsJson.optString(idx, "") }
+                    } else {
+                        emptyList()
+                    }
+                    out.add(AppDnsRule(pkg, label, target, customDomains))
+                }
+                sanitizeAppDnsRules(out)
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
 
         const val CAT_AI = "ai"
         const val CAT_GAMES = "games"

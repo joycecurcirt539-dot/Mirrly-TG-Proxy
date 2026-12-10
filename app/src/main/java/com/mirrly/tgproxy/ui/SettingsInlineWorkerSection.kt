@@ -450,7 +450,7 @@ private fun InlineWorkerRow(
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = worker.name,
+                text = worker.name.replace(Regex("""[\r\n\t]+"""), " ").trim(),
                 color = if (isSelected) accentColor else TextWhite,
                 fontSize = 13.sp,
                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
@@ -458,7 +458,7 @@ private fun InlineWorkerRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = worker.domain,
+                text = worker.domain.replace(Regex("""[\r\n\t]+"""), " ").trim(),
                 color = TextMuted,
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,

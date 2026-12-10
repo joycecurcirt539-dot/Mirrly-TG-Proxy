@@ -79,8 +79,13 @@ class MasqueVpnService : VpnService(), MasqueServiceCallback {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_START
         val startedAsForeground = intent?.getBooleanExtra(EXTRA_STARTED_AS_FOREGROUND, false) == true
-        if (action == ACTION_START || action == ACTION_RESTART || action == SERVICE_INTERFACE || startedAsForeground) {
-            startForegroundCompat(buildNotification(VpnUiState.CONNECTING, ""))
+        val requiresForeground = action == ACTION_START || action == ACTION_RESTART || action == SERVICE_INTERFACE || startedAsForeground
+        if (requiresForeground && !startForegroundCompat(buildNotification(VpnUiState.CONNECTING, ""))) {
+            AppLogger.e(TAG, "MasqueVpnService failed to promote to foreground for $action; stopping")
+            MirrlyApplication.instance.prefsManager.setVpnModeEnabled(false)
+            setUiState(VpnUiState.DISCONNECTED)
+            stopSelf()
+            return START_NOT_STICKY
         }
         if (intent == null && !MirrlyApplication.instance.prefsManager.isVpnModeEnabled()) {
             AppLogger.w(TAG, "MASQUE service restarted with null intent while VPN was inactive; stopping")
@@ -410,6 +415,8 @@ class MasqueVpnService : VpnService(), MasqueServiceCallback {
                     networkGeneration = physicalMonitor?.currentGeneration() ?: 0L,
                     activeDnsProvider = engine.activeDnsProvider ?: "",
                     dnsLatencyMs = engine.dnsLatencyMs,
+                    activeGameDnsProvider = engine.activeGameDnsProvider ?: "",
+                    gameDnsLatencyMs = engine.gameDnsLatencyMs,
                     smartDnsQueries = engine.smartDnsQueries,
                     errorCode = engine.errorCode,
                     errorMessage = engine.errorMessage
@@ -528,8 +535,8 @@ class MasqueVpnService : VpnService(), MasqueServiceCallback {
         }
     }
 
-    private fun startForegroundCompat(notification: Notification) {
-        try {
+    private fun startForegroundCompat(notification: Notification): Boolean {
+        return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 try {
                     startForeground(
@@ -539,6 +546,18 @@ class MasqueVpnService : VpnService(), MasqueServiceCallback {
                     )
                 } catch (sec: SecurityException) {
                     AppLogger.w(TAG, "SYSTEM_EXEMPTED FGS fallback to SPECIAL_USE: ${sec.message}")
+                    startForeground(
+                        NOTIF_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                    )
+                } catch (ise: IllegalStateException) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        ise is android.app.ForegroundServiceStartNotAllowedException
+                    ) {
+                        throw ise
+                    }
+                    AppLogger.w(TAG, "SYSTEM_EXEMPTED FGS IllegalState fallback to SPECIAL_USE: ${ise.message}")
                     startForeground(
                         NOTIF_ID,
                         notification,
@@ -555,8 +574,10 @@ class MasqueVpnService : VpnService(), MasqueServiceCallback {
                 startForeground(NOTIF_ID, notification)
             }
             isForegroundPromoted = true
+            true
         } catch (t: Throwable) {
             AppLogger.e(TAG, "startForeground failed: ${t.message}")
+            false
         }
     }
 
@@ -679,6 +700,10 @@ class MasqueVpnService : VpnService(), MasqueServiceCallback {
         }
 
         fun restart(context: Context) {
+            if (!isRunning && _vpnState.value == VpnUiState.DISCONNECTED) {
+                AppLogger.d(TAG, "Skipping MasqueVpnService.restart(): service is not active")
+                return
+            }
             val useFgs = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
             val intent = Intent(context, MasqueVpnService::class.java).apply {
                 action = ACTION_RESTART

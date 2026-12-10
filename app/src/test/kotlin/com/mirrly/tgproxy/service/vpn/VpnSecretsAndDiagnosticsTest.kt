@@ -55,7 +55,7 @@ class VpnSecretsAndDiagnosticsTest {
         assertTrue(json.has("vpn_engine"))
         assertTrue(json.has("vpn_is_running"))
         assertTrue(json.has("vpn_tls_enabled"))
-        assertTrue(json.getBoolean("vpn_tls_enabled"))
+        assertFalse(json.getBoolean("vpn_tls_enabled"))
         assertTrue(json.has("vpn_internal_state"))
         assertTrue(json.has("vpn_failure_reason"))
         assertTrue(json.has("vpn_generation"))

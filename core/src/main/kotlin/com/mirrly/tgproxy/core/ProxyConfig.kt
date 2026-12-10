@@ -26,8 +26,8 @@ enum class ProxyMode {
 
 /**
  * Режим управления алгоритмом Нагла (RFC 896).
- * ENABLED  — Алгоритм Нагла включен (по умолчанию). Буферизация и объединение мелких пакетов (TCP_NODELAY = false).
- * DISABLED — Алгоритм Нагла выключен (опасно). Немедленная отправка каждого пакета (TCP_NODELAY = true).
+ * ENABLED  — Алгоритм Нагла включен. Буферизация и объединение мелких пакетов (TCP_NODELAY = false).
+ * DISABLED — Алгоритм Нагла выключен (по умолчанию). Немедленная отправка каждого пакета (TCP_NODELAY = true).
  */
 enum class NagleMode(val displayName: String) {
     ENABLED("Включен"),
@@ -83,14 +83,14 @@ data class ProxyConfig(
     var cfProxyEnabled: Boolean = true,
     var customCfDomain: String = "",
     var isTlsEnabled: Boolean = false,
-    var isTlsRecordPaddingEnabled: Boolean = true,
+    var isTlsRecordPaddingEnabled: Boolean = false,
     var isTlsClientHelloSplitEnabled: Boolean = true,
-    var isFlowsealPerDcEnabled: Boolean = false,
-    var isTlsSplitAllDomainsEnabled: Boolean = false,
-    var isWsHttpFallbackEnabled: Boolean = false,
+    var isFlowsealPerDcEnabled: Boolean = true,
+    var isTlsSplitAllDomainsEnabled: Boolean = true,
+    var isWsHttpFallbackEnabled: Boolean = true,
     var mediaGatewayMode: Int = 0,
-    var isSocks5SafeMediaHandshakeEnabled: Boolean = false,
-    var isMediaCdnStripeEnabled: Boolean = false,
+    var isSocks5SafeMediaHandshakeEnabled: Boolean = true,
+    var isMediaCdnStripeEnabled: Boolean = true,
     var mtprotoStandbyPerActiveSlotValue: Int = 2,
     var isDcAuto: Boolean = true,
     var autostartOnBoot: Boolean = false,
@@ -98,11 +98,11 @@ data class ProxyConfig(
     var verboseLogs: Boolean = true,
     var isTestEnvironment: Boolean = false,
     var speedPresetName: String = SpeedPreset.AUTO.name,
-    var tcpNoDelayModeName: String = NagleMode.ENABLED.name,
-    var tcpNoDelay: Boolean = false, // По умолчанию false: алгоритм Нагла включен для стабильности
+    var tcpNoDelayModeName: String = NagleMode.DISABLED.name,
+    var tcpNoDelay: Boolean = true, // По умолчанию true (Nagle выключен): минимальная задержка на MTProto/HTTP2/PING фреймах
     var bufferSizeBytes: Int = 0, // OS TCP buffer autotuning
     var happyEyeballsDelayMs: Long = 200L,
-    var ipFamilyPreferenceName: String = IpFamilyPreference.IPV4_ONLY.name,
+    var ipFamilyPreferenceName: String = IpFamilyPreference.DUAL_STACK.name,
     var webSocketKeepAliveSeconds: Int = 60,
     var socks5Port: Int = 10888,
     var socks5Username: String = "",
@@ -115,8 +115,8 @@ data class ProxyConfig(
     var isBatteryGuardEnabled: Boolean = false,
     var batteryGuardThreshold: Int = 15,
     var batteryGuardStopOnPowerSave: Boolean = false,
-    var isAdaptiveQoSEnabled: Boolean = false,
-    var isDialThrottlingEnabled: Boolean = false,
+    var isAdaptiveQoSEnabled: Boolean = true,
+    var isDialThrottlingEnabled: Boolean = true,
     var isAlarmClockWatchdogEnabled: Boolean = true,
     var isCpuAntiFreezeEnabled: Boolean = false,
     var isTrafficPulseEnabled: Boolean = true,
@@ -183,11 +183,18 @@ data class ProxyConfig(
     var vpnDnsModeName: String = VpnDnsMode.CLOUDFLARE.name,
     var vpnCustomDnsIps: String = "",
     // Управление TLS (DoT :853 / WARP :443 probe fallback) в VPN-режиме
-    var isVpnTlsEnabled: Boolean = true
+    var isVpnTlsEnabled: Boolean = false,
+    // Auto-Pilot v2 extended engine parameters
+    var tlsSplitMode: String = "sni_mid",
+    var tlsSplitDelayMs: Int = 5,
+    var tlsRecordFragmentEnabled: Boolean = false,
+    var tcpMssBytes: Int = 0,
+    var dohMode: String = "auto",
+    var zombiePoolMaxAgeSecs: Int = 180
 ) {
     var ipFamilyPreference: IpFamilyPreference
         get() = runCatching { IpFamilyPreference.valueOf(ipFamilyPreferenceName) }
-            .getOrDefault(IpFamilyPreference.IPV4_ONLY)
+            .getOrDefault(IpFamilyPreference.DUAL_STACK)
         set(value) { ipFamilyPreferenceName = value.name }
     val awgStrategy: AwgObfuscationStrategy
         get() = AwgObfuscationStrategy.fromName(awgStrategyName)

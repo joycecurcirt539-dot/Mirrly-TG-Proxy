@@ -163,7 +163,7 @@ class Socks5ProtocolTest {
         assertFalse(config.isBatteryGuardEnabled)
         assertEquals(15, config.batteryGuardThreshold)
         assertFalse(config.batteryGuardStopOnPowerSave)
-        assertFalse(config.isAdaptiveQoSEnabled)
+        assertTrue(config.isAdaptiveQoSEnabled)
 
         config.isBatteryGuardEnabled = true
         config.batteryGuardThreshold = 20

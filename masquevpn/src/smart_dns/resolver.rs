@@ -27,8 +27,8 @@ use super::wire::{
     validate_and_rewrite_response,
 };
 use super::{
-    CF_TUNNEL_DNS_V4, SmartDnsConfig, SmartDnsMode, SmartDnsPreset, SmartDnsTelemetry,
-    SmartDnsUpstreamSpec, UpstreamProtocolPreference,
+    CF_TUNNEL_DNS_V4, DnsRouteDecision, ProbeContour, SmartDnsConfig, SmartDnsMode, SmartDnsPreset,
+    SmartDnsTelemetry, SmartDnsUpstreamSpec, UpstreamProtocolPreference,
 };
 
 const MAX_IN_FLIGHT_QUERIES: usize = 32;
@@ -55,28 +55,34 @@ struct CachedHostIps {
     expires_at: Instant,
 }
 
-struct UpstreamHealth {
+#[derive(Debug, Clone, Copy, Default)]
+struct ContourHealth {
     ewma_rtt_ms: u64,
     consecutive_failures: u32,
     cooldown_until: Option<Instant>,
-    preferred_route: EgressRoute,
-}
-
-impl Default for UpstreamHealth {
-    fn default() -> Self {
-        Self {
-            ewma_rtt_ms: 0,
-            consecutive_failures: 0,
-            cooldown_until: None,
-            preferred_route: EgressRoute::InTunnel,
-        }
-    }
+    proxy_verified: Option<bool>,
 }
 
 struct UpstreamRuntime {
     spec: SmartDnsUpstreamSpec,
-    health: Mutex<UpstreamHealth>,
+    contours: [Mutex<ContourHealth>; 3],
+    preferred_route: Mutex<EgressRoute>,
     warm_h2: tokio::sync::Mutex<Option<h2::client::SendRequest<Bytes>>>,
+}
+
+impl UpstreamRuntime {
+    fn new(spec: SmartDnsUpstreamSpec) -> Self {
+        Self {
+            spec,
+            contours: [
+                Mutex::new(ContourHealth::default()),
+                Mutex::new(ContourHealth::default()),
+                Mutex::new(ContourHealth::default()),
+            ],
+            preferred_route: Mutex::new(EgressRoute::InTunnel),
+            warm_h2: tokio::sync::Mutex::new(None),
+        }
+    }
 }
 
 pub struct SmartDnsEngine {
@@ -89,18 +95,21 @@ pub struct SmartDnsEngine {
     cache: Mutex<DnsLruCache>,
     host_cache: Mutex<HashMap<String, CachedHostIps>>,
     upstreams: Vec<Arc<UpstreamRuntime>>,
+    custom_runtimes: Mutex<HashMap<String, Arc<UpstreamRuntime>>>,
     tls_h2_http1: Arc<ClientConfig>,
     tls_dot: Arc<ClientConfig>,
 }
 
+type CacheKey = (String, u16, u16, String);
+
 #[derive(Default)]
 struct DnsLruCache {
-    map: HashMap<(String, u16, u16), CachedDnsEntry>,
-    order: VecDeque<(String, u16, u16)>,
+    map: HashMap<CacheKey, CachedDnsEntry>,
+    order: VecDeque<CacheKey>,
 }
 
 impl DnsLruCache {
-    fn get(&mut self, key: &(String, u16, u16), txid: u16) -> Option<Vec<u8>> {
+    fn get(&mut self, key: &CacheKey, txid: u16) -> Option<Vec<u8>> {
         let now = Instant::now();
         let entry = self.map.get(key)?;
         if now >= entry.expires_at {
@@ -114,7 +123,7 @@ impl DnsLruCache {
         Some(wire)
     }
 
-    fn insert(&mut self, key: (String, u16, u16), wire_template: Vec<u8>, ttl: Duration) {
+    fn insert(&mut self, key: CacheKey, wire_template: Vec<u8>, ttl: Duration) {
         let now = Instant::now();
         if !self.map.contains_key(&key) {
             while self.order.len() >= MAX_CACHE_ENTRIES {
@@ -148,16 +157,9 @@ impl SmartDnsEngine {
         let tls_dot = Arc::new(build_tls_config(vec![b"dot".to_vec()])?);
 
         let upstreams = config
-            .upstreams
-            .iter()
-            .cloned()
-            .map(|spec| {
-                Arc::new(UpstreamRuntime {
-                    spec,
-                    health: Mutex::new(UpstreamHealth::default()),
-                    warm_h2: tokio::sync::Mutex::new(None),
-                })
-            })
+            .pool_upstreams()
+            .into_iter()
+            .map(|spec| Arc::new(UpstreamRuntime::new(spec)))
             .collect();
 
         Ok(Arc::new(Self {
@@ -170,6 +172,7 @@ impl SmartDnsEngine {
             cache: Mutex::new(DnsLruCache::default()),
             host_cache: Mutex::new(HashMap::new()),
             upstreams,
+            custom_runtimes: Mutex::new(HashMap::new()),
             tls_h2_http1,
             tls_dot,
         }))
@@ -179,8 +182,9 @@ impl SmartDnsEngine {
         &self.config
     }
 
-    /// Spawns a non-blocking startup probe so the fastest live AI-DNS server
-    /// is warmed up and telemetry (`activeDnsProvider`, `dnsLatencyMs`) is populated.
+    /// Spawns a non-blocking multi-contour startup calibration so General AI/Web,
+    /// Supercell, and Console/Other Games pick their fastest verified Smart DNS
+    /// servers independently.
     pub fn spawn_warmup(self: &Arc<Self>, cancel: CancellationToken) {
         if self.config.mode == SmartDnsMode::Standard || self.upstreams.is_empty() {
             return;
@@ -195,22 +199,170 @@ impl SmartDnsEngine {
         });
     }
 
-    async fn warmup_upstreams(&self) {
-        let Some(probe_query) = build_a_query("chatgpt.com", 0x51a7) else {
-            return;
-        };
-        let probe_count = if self.config.preset == SmartDnsPreset::Auto {
-            self.upstreams.len().min(3)
-        } else {
-            1
-        };
-        for upstream in self.upstreams.iter().take(probe_count) {
-            if self.query_single_upstream(upstream, &probe_query, 0x51a7).await.is_ok()
-                && self.config.preset != SmartDnsPreset::Auto
-            {
-                break;
+    async fn warmup_upstreams(self: Arc<Self>) {
+        let general_targets = self.warmup_targets_for(ProbeContour::General);
+        let supercell_targets = self.warmup_targets_for(ProbeContour::Supercell);
+        let other_games_targets = self.warmup_targets_for(ProbeContour::OtherGames);
+
+        let (general_res, supercell_res, other_games_res) = tokio::join!(
+            Arc::clone(&self).probe_contour(ProbeContour::General, general_targets),
+            Arc::clone(&self).probe_contour(ProbeContour::Supercell, supercell_targets),
+            Arc::clone(&self).probe_contour(ProbeContour::OtherGames, other_games_targets),
+        );
+
+        if let Some((label, rtt_ms, _)) = general_res {
+            self.telemetry.set_warmup_winner(&label, rtt_ms, false);
+        }
+
+        // Prefer proxy-verified Supercell or OtherGames winner with lowest RTT for game status
+        let best_game = [supercell_res, other_games_res]
+            .into_iter()
+            .flatten()
+            .min_by_key(|(_, rtt_ms, verified)| (u8::from(!*verified), *rtt_ms));
+        if let Some((label, rtt_ms, _)) = best_game {
+            self.telemetry.set_warmup_winner(&label, rtt_ms, true);
+        }
+    }
+
+    fn warmup_targets_for(&self, contour: ProbeContour) -> Vec<Arc<UpstreamRuntime>> {
+        match contour {
+            ProbeContour::General => match self.config.preset {
+                SmartDnsPreset::Auto => self
+                    .upstreams
+                    .iter()
+                    .filter(|u| u.spec.supports_contour(ProbeContour::General))
+                    .cloned()
+                    .collect(),
+                SmartDnsPreset::Custom => self
+                    .config
+                    .upstreams
+                    .first()
+                    .map(|spec| vec![self.runtime_for_custom(spec)])
+                    .unwrap_or_default(),
+                _ => {
+                    let route = self.config.resolve_route(ProbeContour::General.probe_domain());
+                    self.ordered_candidates(&route).into_iter().take(2).collect()
+                }
+            },
+            ProbeContour::Supercell | ProbeContour::OtherGames => {
+                if !self.config.has_any_games_routing() {
+                    return Vec::new();
+                }
+                if let Some(custom) = &self.config.games_custom_upstream {
+                    return vec![self.runtime_for_custom(custom)];
+                }
+                match self.config.games_preset {
+                    SmartDnsPreset::Auto | SmartDnsPreset::Custom => self
+                        .upstreams
+                        .iter()
+                        .filter(|u| u.spec.supports_contour(contour))
+                        .cloned()
+                        .collect(),
+                    SmartDnsPreset::NullsProxy if contour == ProbeContour::OtherGames => {
+                        Vec::new()
+                    }
+                    _ => {
+                        let route = self.config.resolve_route(contour.probe_domain());
+                        self.ordered_candidates(&route).into_iter().take(2).collect()
+                    }
+                }
             }
         }
+    }
+
+    async fn probe_contour(
+        self: Arc<Self>,
+        contour: ProbeContour,
+        targets: Vec<Arc<UpstreamRuntime>>,
+    ) -> Option<(String, u64, bool)> {
+        if targets.is_empty() {
+            return None;
+        }
+
+        let domain = contour.probe_domain();
+        let Some(cf_query) = build_a_query(domain, 0x51a0) else {
+            return None;
+        };
+
+        let baseline_fut = self.mux.query_udp(
+            SocketAddrV4::new(CF_TUNNEL_DNS_V4, 53),
+            &cf_query,
+            Duration::from_millis(1200),
+        );
+
+        let mut join_set = tokio::task::JoinSet::new();
+        for upstream in targets {
+            let engine = Arc::clone(&self);
+            let txid = engine.txid_seq.fetch_add(1, Ordering::Relaxed);
+            if let Some(probe_wire) = build_a_query(domain, txid) {
+                join_set.spawn(async move {
+                    let started = Instant::now();
+                    let res = engine
+                        .query_single_upstream_for_contour(
+                            &upstream,
+                            &probe_wire,
+                            txid,
+                            contour,
+                            contour.is_game(),
+                            false,
+                        )
+                        .await;
+                    let rtt = (started.elapsed().as_millis() as u64).max(1);
+                    (upstream, rtt, res)
+                });
+            }
+        }
+
+        let (baseline_res, mut results) = tokio::join!(baseline_fut, async {
+            let mut collected = Vec::new();
+            while let Some(res) = join_set.join_next().await {
+                if let Ok(item) = res {
+                    collected.push(item);
+                }
+            }
+            collected
+        });
+
+        let baseline_ips: Option<Vec<Ipv4Addr>> = baseline_res.ok().and_then(|wire| {
+            let mut ips = extract_ipv4_answers(&wire);
+            ips.sort_unstable();
+            ips.dedup();
+            if ips.is_empty() { None } else { Some(ips) }
+        });
+
+        let mut best: Option<(String, u64, bool)> = None;
+        for (upstream, rtt_ms, outcome) in results.drain(..) {
+            if let Ok(validated) = outcome {
+                let verified = evaluate_proxy_verification(&validated, baseline_ips.as_deref());
+                if let Ok(mut h) = upstream.contours[contour as usize].lock() {
+                    h.proxy_verified = Some(verified);
+                }
+                let candidate = (upstream.spec.label.clone(), rtt_ms, verified);
+                let replaces = match &best {
+                    None => true,
+                    Some((_, best_rtt, best_ver)) => {
+                        (u8::from(!verified), rtt_ms) < (u8::from(!*best_ver), *best_rtt)
+                    }
+                };
+                if replaces {
+                    best = Some(candidate);
+                }
+            }
+        }
+        best
+    }
+
+    fn runtime_for_custom(&self, spec: &SmartDnsUpstreamSpec) -> Arc<UpstreamRuntime> {
+        if let Some(existing) = self.upstreams.iter().find(|u| u.spec.id == spec.id) {
+            return Arc::clone(existing);
+        }
+        if let Ok(mut map) = self.custom_runtimes.lock() {
+            return map
+                .entry(spec.id.clone())
+                .or_insert_with(|| Arc::new(UpstreamRuntime::new(spec.clone())))
+                .clone();
+        }
+        Arc::new(UpstreamRuntime::new(spec.clone()))
     }
 
     /// Dispatches an intercepted TUN DNS packet asynchronously without stalling
@@ -221,7 +373,12 @@ impl SmartDnsEngine {
         tun_reply_tx: mpsc::Sender<Bytes>,
         cancel: CancellationToken,
     ) {
-        let cache_key = (query.qname.clone(), query.qtype, query.qclass);
+        let cache_key: CacheKey = (
+            query.qname.clone(),
+            query.qtype,
+            query.qclass,
+            query.route.cache_scope().to_owned(),
+        );
         if let Ok(mut cache) = self.cache.lock()
             && let Some(hit) = cache.get(&cache_key, query.txid)
         {
@@ -264,15 +421,26 @@ impl SmartDnsEngine {
         });
     }
 
-    async fn resolve_wire(
-        &self,
-        query: &DnsQueryPacket,
-        cache_key: &(String, u16, u16),
-    ) -> Option<Vec<u8>> {
-        let ordered = self.ordered_candidates();
+    async fn resolve_wire(&self, query: &DnsQueryPacket, cache_key: &CacheKey) -> Option<Vec<u8>> {
+        let (contour, is_game_telemetry) = match &query.route {
+            DnsRouteDecision::DirectFastNat => (ProbeContour::General, false),
+            DnsRouteDecision::SmartPool {
+                contour,
+                is_game_telemetry,
+                ..
+            } => (*contour, *is_game_telemetry),
+        };
+        let ordered = self.ordered_candidates(&query.route);
         for upstream in &ordered {
             if let Ok(validated) = self
-                .query_single_upstream(upstream, &query.wire_query, query.txid)
+                .query_single_upstream_for_contour(
+                    upstream,
+                    &query.wire_query,
+                    query.txid,
+                    contour,
+                    is_game_telemetry,
+                    true,
+                )
                 .await
             {
                 if let Ok(mut cache) = self.cache.lock() {
@@ -303,53 +471,65 @@ impl SmartDnsEngine {
         None
     }
 
-    fn ordered_candidates(&self) -> Vec<Arc<UpstreamRuntime>> {
+    fn ordered_candidates(&self, route: &DnsRouteDecision) -> Vec<Arc<UpstreamRuntime>> {
+        let DnsRouteDecision::SmartPool {
+            contour,
+            pinned_preset,
+            custom_upstream,
+            allow_fallback_to_pool,
+            ..
+        } = route
+        else {
+            return Vec::new();
+        };
+
         let now = Instant::now();
-        let mut active = Vec::with_capacity(self.upstreams.len());
-        let mut cooling = Vec::new();
-
-        for (idx, up) in self.upstreams.iter().enumerate() {
-            let (in_cooldown, score) = match up.health.lock() {
-                Ok(h) => {
-                    let cd = h.cooldown_until.is_some_and(|until| until > now);
-                    let s = if self.config.preset == SmartDnsPreset::Auto && h.ewma_rtt_ms > 0 {
-                        h.ewma_rtt_ms
-                    } else {
-                        // Preserve deterministic preset priority when unprobed or manually selected
-                        10_000 + (idx as u64) * 100
-                    };
-                    (cd, s)
-                }
-                Err(_) => (false, 10_000 + idx as u64),
-            };
-            if in_cooldown {
-                cooling.push((score, Arc::clone(up)));
-            } else {
-                active.push((score, Arc::clone(up)));
+        let mut out = Vec::new();
+        if let Some(spec) = custom_upstream {
+            out.push(self.runtime_for_custom(spec));
+            if !*allow_fallback_to_pool {
+                return out;
             }
+            let pool = select_ordered_candidates(
+                &self.upstreams,
+                *contour,
+                None,
+                true,
+                now,
+            );
+            for up in pool {
+                if up.spec.id != spec.id {
+                    out.push(up);
+                }
+            }
+            return out;
         }
 
-        if self.config.preset == SmartDnsPreset::Auto {
-            active.sort_by_key(|(score, _)| *score);
-        }
-        let mut out: Vec<Arc<UpstreamRuntime>> = active.into_iter().map(|(_, u)| u).collect();
-        out.extend(cooling.into_iter().map(|(_, u)| u));
-        out
+        select_ordered_candidates(
+            &self.upstreams,
+            *contour,
+            *pinned_preset,
+            *allow_fallback_to_pool,
+            now,
+        )
     }
 
-    async fn query_single_upstream(
+    async fn query_single_upstream_for_contour(
         &self,
         upstream: &UpstreamRuntime,
         wire_query: &[u8],
         request_txid: u16,
+        contour: ProbeContour,
+        is_game_telemetry: bool,
+        record_telemetry: bool,
     ) -> Result<ValidatedDnsResponse, String> {
         let started = Instant::now();
         let ips = self.resolve_upstream_ips(&upstream.spec.host).await?;
         let preferred_route = upstream
-            .health
+            .preferred_route
             .lock()
             .ok()
-            .map(|h| h.preferred_route)
+            .map(|r| *r)
             .unwrap_or(EgressRoute::InTunnel);
 
         let routes = match preferred_route {
@@ -366,18 +546,26 @@ impl SmartDnsEngine {
             .await
             {
                 Ok(Ok(validated)) => {
-                    let rtt_ms = started.elapsed().as_millis() as u64;
-                    if let Ok(mut h) = upstream.health.lock() {
+                    let rtt_ms = (started.elapsed().as_millis() as u64).max(1);
+                    if let Ok(mut pref) = upstream.preferred_route.lock() {
+                        *pref = route;
+                    }
+                    if let Ok(mut h) = upstream.contours[contour as usize].lock() {
                         h.consecutive_failures = 0;
                         h.cooldown_until = None;
-                        h.preferred_route = route;
                         h.ewma_rtt_ms = if h.ewma_rtt_ms == 0 {
-                            rtt_ms.max(1)
+                            rtt_ms
                         } else {
-                            (h.ewma_rtt_ms * 3 + rtt_ms.max(1)) / 4
+                            (h.ewma_rtt_ms * 3 + rtt_ms) / 4
                         };
                     }
-                    self.telemetry.record_success(&upstream.spec.label, rtt_ms);
+                    if record_telemetry {
+                        self.telemetry.record_success_for_contour(
+                            &upstream.spec.label,
+                            rtt_ms,
+                            is_game_telemetry,
+                        );
+                    }
                     return Ok(validated);
                 }
                 Ok(Err(err)) => {
@@ -389,7 +577,7 @@ impl SmartDnsEngine {
             }
         }
 
-        if let Ok(mut h) = upstream.health.lock() {
+        if let Ok(mut h) = upstream.contours[contour as usize].lock() {
             h.consecutive_failures = h.consecutive_failures.saturating_add(1);
             let mult = 1u32 << h.consecutive_failures.min(3);
             h.cooldown_until = Some(Instant::now() + COOLDOWN_BASE * mult);
@@ -773,4 +961,260 @@ fn build_tls_config(alpn: Vec<Vec<u8>>) -> Result<ClientConfig, String> {
         .with_no_client_auth();
     cfg.alpn_protocols = alpn;
     Ok(cfg)
+}
+
+fn evaluate_proxy_verification(
+    validated: &ValidatedDnsResponse,
+    baseline_ips: Option<&[Ipv4Addr]>,
+) -> bool {
+    if validated.rcode != 0 {
+        return false;
+    }
+    let mut ips = extract_ipv4_answers(&validated.wire);
+    ips.sort_unstable();
+    ips.dedup();
+    if ips.is_empty() {
+        return false;
+    }
+    match baseline_ips {
+        Some(base) if !base.is_empty() => ips.as_slice() != base,
+        _ => true,
+    }
+}
+
+fn select_ordered_candidates(
+    upstreams: &[Arc<UpstreamRuntime>],
+    contour: ProbeContour,
+    pinned_preset: Option<SmartDnsPreset>,
+    allow_fallback_to_pool: bool,
+    now: Instant,
+) -> Vec<Arc<UpstreamRuntime>> {
+    if let Some(pinned) = pinned_preset {
+        let pinned_id = pinned.wire_id();
+        let mut pinned_active: Option<Arc<UpstreamRuntime>> = None;
+        let mut pinned_cooling: Option<Arc<UpstreamRuntime>> = None;
+        let mut rest_active = Vec::new();
+        let mut rest_cooling = Vec::new();
+
+        for (idx, up) in upstreams.iter().enumerate() {
+            let is_pinned = up.spec.id == pinned_id;
+            if !is_pinned && (!allow_fallback_to_pool || !up.spec.supports_contour(contour)) {
+                continue;
+            }
+            let (in_cooldown, key) = contour_sort_state(up, contour, idx, now);
+            if is_pinned {
+                if in_cooldown {
+                    pinned_cooling = Some(Arc::clone(up));
+                } else {
+                    pinned_active = Some(Arc::clone(up));
+                }
+            } else if in_cooldown {
+                rest_cooling.push((key, Arc::clone(up)));
+            } else {
+                rest_active.push((key, Arc::clone(up)));
+            }
+        }
+
+        rest_active.sort_by_key(|(k, _)| *k);
+        rest_cooling.sort_by_key(|(k, _)| *k);
+
+        let mut out = Vec::new();
+        if let Some(p) = pinned_active {
+            out.push(p);
+        }
+        out.extend(rest_active.into_iter().map(|(_, u)| u));
+        if let Some(p) = pinned_cooling {
+            out.push(p);
+        }
+        out.extend(rest_cooling.into_iter().map(|(_, u)| u));
+        return out;
+    }
+
+    let mut active = Vec::new();
+    let mut cooling = Vec::new();
+    for (idx, up) in upstreams.iter().enumerate() {
+        if !up.spec.supports_contour(contour) {
+            continue;
+        }
+        let (in_cooldown, key) = contour_sort_state(up, contour, idx, now);
+        if in_cooldown {
+            cooling.push((key, Arc::clone(up)));
+        } else {
+            active.push((key, Arc::clone(up)));
+        }
+    }
+    active.sort_by_key(|(k, _)| *k);
+    cooling.sort_by_key(|(k, _)| *k);
+
+    let mut out: Vec<Arc<UpstreamRuntime>> = active.into_iter().map(|(_, u)| u).collect();
+    out.extend(cooling.into_iter().map(|(_, u)| u));
+    out
+}
+
+fn contour_sort_state(
+    up: &UpstreamRuntime,
+    contour: ProbeContour,
+    idx: usize,
+    now: Instant,
+) -> (bool, (u8, u64, usize)) {
+    match up.contours[contour as usize].lock() {
+        Ok(h) => {
+            let in_cooldown = h.cooldown_until.is_some_and(|until| until > now);
+            let tier = match h.proxy_verified {
+                Some(true) => 0u8,
+                None => 1u8,
+                Some(false) => 2u8,
+            };
+            let rtt = if h.ewma_rtt_ms > 0 {
+                h.ewma_rtt_ms
+            } else {
+                10_000 + (idx as u64) * 100
+            };
+            (in_cooldown, (tier, rtt, idx))
+        }
+        Err(_) => (false, (1u8, 10_000 + (idx as u64) * 100, idx)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::builtin_presets;
+    use super::*;
+
+    fn runtime_pool() -> Vec<Arc<UpstreamRuntime>> {
+        builtin_presets()
+            .into_iter()
+            .map(|spec| Arc::new(UpstreamRuntime::new(spec)))
+            .collect()
+    }
+
+    fn set_health(
+        pool: &[Arc<UpstreamRuntime>],
+        id: &str,
+        contour: ProbeContour,
+        ewma_rtt_ms: u64,
+        proxy_verified: Option<bool>,
+        cooldown_until: Option<Instant>,
+    ) {
+        let up = pool.iter().find(|u| u.spec.id == id).unwrap();
+        let mut h = up.contours[contour as usize].lock().unwrap();
+        h.ewma_rtt_ms = ewma_rtt_ms;
+        h.proxy_verified = proxy_verified;
+        h.cooldown_until = cooldown_until;
+    }
+
+    fn fake_a_response(domain: &str, rcode: u8, ips: &[Ipv4Addr]) -> ValidatedDnsResponse {
+        let mut wire = build_a_query(domain, 0x1234).unwrap();
+        wire[2] = 0x81;
+        wire[3] = 0x80 | (rcode & 0x0f);
+        wire[6..8].copy_from_slice(&(ips.len() as u16).to_be_bytes());
+        for ip in ips {
+            wire.extend_from_slice(&[0xc0, 0x0c, 0x00, 0x01, 0x00, 0x01, 0, 0, 0, 60, 0, 4]);
+            wire.extend_from_slice(&ip.octets());
+        }
+        ValidatedDnsResponse {
+            wire,
+            ttl: Duration::from_secs(60),
+            rcode,
+            has_ip_answer: !ips.is_empty(),
+        }
+    }
+
+    #[test]
+    fn supercell_contour_prefers_proxy_verified_and_excludes_non_game_upstreams() {
+        let pool = runtime_pool();
+        let now = Instant::now();
+
+        // Only nullsproxy and webshift are enabled for Supercell; verify ordering between them.
+        set_health(&pool, "malw", ProbeContour::Supercell, 10, Some(true), None);
+        set_health(&pool, "astracat", ProbeContour::Supercell, 12, Some(true), None);
+        set_health(&pool, "webshift", ProbeContour::Supercell, 45, Some(true), None);
+        set_health(&pool, "nullsproxy", ProbeContour::Supercell, 25, Some(true), None);
+
+        let ordered = select_ordered_candidates(&pool, ProbeContour::Supercell, None, true, now);
+        let ids: Vec<&str> = ordered.iter().map(|u| u.spec.id.as_str()).collect();
+
+        assert_eq!(ids, vec!["nullsproxy", "webshift"]);
+
+        // If nullsproxy returned identical 1.1.1.1 IP (not proxying), verified webshift moves ahead
+        set_health(&pool, "nullsproxy", ProbeContour::Supercell, 15, Some(false), None);
+        let reordered = select_ordered_candidates(&pool, ProbeContour::Supercell, None, true, now);
+        let reordered_ids: Vec<&str> = reordered.iter().map(|u| u.spec.id.as_str()).collect();
+        assert_eq!(reordered_ids, vec!["webshift", "nullsproxy"]);
+    }
+
+    #[test]
+    fn other_games_contour_uses_only_webshift() {
+        let pool = runtime_pool();
+        let now = Instant::now();
+        let ordered = select_ordered_candidates(&pool, ProbeContour::OtherGames, None, true, now);
+        let ids: Vec<&str> = ordered.iter().map(|u| u.spec.id.as_str()).collect();
+        assert_eq!(ids, vec!["webshift"]);
+    }
+
+    #[test]
+    fn pinned_preset_stays_first_regardless_of_faster_peer_rtt() {
+        let pool = runtime_pool();
+        let now = Instant::now();
+        set_health(&pool, "nullsproxy", ProbeContour::Supercell, 18, Some(true), None);
+        set_health(&pool, "webshift", ProbeContour::Supercell, 65, Some(true), None);
+
+        let ordered = select_ordered_candidates(
+            &pool,
+            ProbeContour::Supercell,
+            Some(SmartDnsPreset::Webshift),
+            true,
+            now,
+        );
+        let ids: Vec<&str> = ordered.iter().map(|u| u.spec.id.as_str()).collect();
+        assert_eq!(ids, vec!["webshift", "nullsproxy"]);
+    }
+
+    #[test]
+    fn evaluate_proxy_verification_detects_real_proxy_override_vs_1111_baseline() {
+        let base = [Ipv4Addr::new(52, 85, 10, 1)];
+        let same_as_cf = fake_a_response("game.brawlstarsgame.com", 0, &base);
+        let proxied = fake_a_response(
+            "game.brawlstarsgame.com",
+            0,
+            &[Ipv4Addr::new(91, 108, 12, 34)],
+        );
+        let nxdomain = fake_a_response("game.brawlstarsgame.com", 3, &[]);
+
+        assert!(!evaluate_proxy_verification(&same_as_cf, Some(&base)));
+        assert!(evaluate_proxy_verification(&proxied, Some(&base)));
+        assert!(!evaluate_proxy_verification(&nxdomain, Some(&base)));
+        assert!(evaluate_proxy_verification(&proxied, None));
+    }
+
+    #[test]
+    fn dns_lru_cache_isolates_identical_domain_across_routing_scopes() {
+        let mut cache = DnsLruCache::default();
+        let nulls_key: CacheKey = (
+            "brawlstars.com".to_owned(),
+            1,
+            1,
+            "preset:nullsproxy".to_owned(),
+        );
+        let webshift_key: CacheKey = (
+            "brawlstars.com".to_owned(),
+            1,
+            1,
+            "preset:webshift".to_owned(),
+        );
+
+        let resp_nulls = fake_a_response("brawlstars.com", 0, &[Ipv4Addr::new(185, 10, 20, 30)]);
+        let resp_webshift = fake_a_response("brawlstars.com", 0, &[Ipv4Addr::new(195, 40, 50, 60)]);
+
+        cache.insert(nulls_key.clone(), resp_nulls.wire, Duration::from_secs(60));
+        cache.insert(webshift_key.clone(), resp_webshift.wire, Duration::from_secs(60));
+
+        let hit_nulls = cache.get(&nulls_key, 0xAAAA).unwrap();
+        let hit_webshift = cache.get(&webshift_key, 0xBBBB).unwrap();
+
+        assert_eq!(extract_ipv4_answers(&hit_nulls), vec![Ipv4Addr::new(185, 10, 20, 30)]);
+        assert_eq!(extract_ipv4_answers(&hit_webshift), vec![Ipv4Addr::new(195, 40, 50, 60)]);
+        assert_eq!(&hit_nulls[0..2], &0xAAAAu16.to_be_bytes());
+        assert_eq!(&hit_webshift[0..2], &0xBBBBu16.to_be_bytes());
+    }
 }

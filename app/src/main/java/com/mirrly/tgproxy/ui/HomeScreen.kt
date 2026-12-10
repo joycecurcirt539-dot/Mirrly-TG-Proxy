@@ -163,6 +163,7 @@ private fun formatUptime(secs: Long): String {
 @Composable
 fun HomeScreen(
     onOpenSettings: () -> Unit,
+    onOpenAutopilot: () -> Unit = {},
     onOpenLogs: () -> Unit,
     onOpenHistory: () -> Unit = {},
     onOpenUpdate: () -> Unit = {},
@@ -200,6 +201,7 @@ fun HomeScreen(
     val activeWorker = if (isSocks5) activeWorkerSocks5 else activeWorkerMtproto
     val isWorkerSwipeEnabled by app.prefsManager.isWorkerSwipeEnabledFlow.collectAsState()
     val isHomeModeSwipeEnabled by app.prefsManager.isHomeModeSwipeEnabledFlow.collectAsState()
+    val isRonButtonEnabled by app.prefsManager.ronButtonEnabledFlow.collectAsState()
     val proxyMode by app.prefsManager.proxyModeFlow.collectAsState(initial = app.config.proxyMode)
     val systemVpnColors = remember { com.mirrly.tgproxy.ui.theme.VpnThemeManager.getSystemVpnPalette(context) }
 
@@ -234,8 +236,11 @@ fun HomeScreen(
     var showMasqueAccountSheet by rememberSaveable { mutableStateOf(false) }
     val masquePrefs = remember { MasquePreferences.getInstance(context) }
     val masqueSplitPackages by masquePrefs.splitTunnelPackagesFlow.collectAsState()
+    val masqueSplitAllowlist by masquePrefs.splitTunnelAllowlistFlow.collectAsState()
     val legacySplitTunnelPackages by app.prefsManager.vpnSplitTunnelPackagesFlow.collectAsState()
+    val legacySplitTunnelAllowlist by app.prefsManager.vpnSplitTunnelAllowlistFlow.collectAsState()
     val vpnSplitTunnelPackages = if (VpnEngineBridge.USE_MASQUE_PRIMARY) masqueSplitPackages else legacySplitTunnelPackages
+    val vpnSplitTunnelAllowlist = if (VpnEngineBridge.USE_MASQUE_PRIMARY) masqueSplitAllowlist else legacySplitTunnelAllowlist
 
     val legacyVpnState by com.mirrly.tgproxy.service.MirrlyVpnService.vpnState.collectAsState()
     val vpnStatus by com.mirrly.tgproxy.service.MirrlyVpnService.vpnStatus.collectAsState()
@@ -427,6 +432,8 @@ fun HomeScreen(
     val liveWarmPoolStatus by server.warmPoolStatus.collectAsState()
     val preflightWarmPoolStatus by com.mirrly.tgproxy.service.PreflightDiagnosticsEngine.warmPoolStatus.collectAsState()
     val warmPoolStatus = liveWarmPoolStatus ?: preflightWarmPoolStatus
+    val autoPilotStatus by com.mirrly.tgproxy.service.PreflightDiagnosticsEngine.autoPilotStatus.collectAsState()
+    val autoPilotEnabled by app.prefsManager.autoPilotEnabledFlow.collectAsState()
 
     // ── GROUPED IMMUTABLE TELEMETRY WITH DISTINCT-UNTIL-CHANGED ──
     val telemetryState = remember(isAppResumed) {
@@ -647,6 +654,15 @@ fun HomeScreen(
     var mascotSizePx by remember { mutableFloatStateOf(0f) }
     var topBarBottomInRoot by remember { mutableFloatStateOf(0f) }
     val ronMascotMotion = remember { RonMascotMotionState() }
+
+    LaunchedEffect(isRonButtonEnabled) {
+        if (!isRonButtonEnabled) {
+            ronTriggerNonce = 0
+            isRonCelebrating = false
+            ronOriginInRoot = null
+            ronMascotMotion.reset()
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
@@ -928,6 +944,7 @@ fun HomeScreen(
                     useWorkerMtproto = useWorkerMtproto,
                     socks5UplinkMode = socks5UplinkMode,
                     pagerProgress = pagerProgress.value,
+                    showRonButton = isRonButtonEnabled,
                     isRonCelebrating = isRonCelebrating,
                     onRonClick = {
                         ronTriggerNonce++
@@ -1562,6 +1579,7 @@ fun HomeScreen(
                                 telemetryState = telemetryState,
                                 currentState = pageCurrentState,
                                 preflightStage = preflightStage,
+                                autoPilotStatus = autoPilotStatus,
                                 warmPoolStatus = warmPoolStatus,
                                 timerState = timerState,
                                 protoColors = pageTabColors,
@@ -1583,6 +1601,50 @@ fun HomeScreen(
                             onOpenUplinkStateDialog = { showUplinkStateDialog = true }
                         )
 
+                        if (!isVpnTabActive) {
+                            val diagCode = autoPilotStatus?.appliedProfile?.diagnosisCode ?: "OK"
+                            val hasWarnDiag = autoPilotEnabled && diagCode != "OK" && autoPilotStatus?.isRunning != true
+                            val apPillText = when {
+                                !autoPilotEnabled -> stringResource(R.string.autopilot_home_pill_off)
+                                autoPilotStatus?.isRunning == true -> stringResource(
+                                    R.string.autopilot_home_pill_active,
+                                    autoPilotStatus?.progressPercent ?: 5
+                                )
+                                diagCode == "REGIONAL_WHITELIST" -> stringResource(R.string.autopilot_diag_short_whitelist)
+                                diagCode == "TSPU_CDN_THROTTLED" -> stringResource(R.string.autopilot_diag_short_tspu)
+                                diagCode == "DEGRADED_OR_RATE_LIMITED" -> stringResource(R.string.autopilot_diag_short_degraded)
+                                diagCode == "OFFLINE" -> stringResource(R.string.autopilot_diag_short_offline)
+                                else -> stringResource(R.string.autopilot_home_pill_ready)
+                            }
+                            val pillTint = when {
+                                !autoPilotEnabled -> TextMuted
+                                hasWarnDiag -> Color(0xFFF59E0B)
+                                else -> pageTabColors.primary
+                            }
+                            Surface(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onOpenAutopilot()
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.Transparent,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (autoPilotEnabled) pillTint.copy(alpha = 0.5f) else AmoledBorder
+                                ),
+                                modifier = Modifier.padding(top = 4.dp)
+                            ) {
+                                Text(
+                                    text = apPillText,
+                                    color = pillTint,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 0.6.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
                         Spacer(modifier = Modifier.height(if (isCompactHeight) 6.dp else 10.dp))
 
                         // ─── UNIFIED NETWORK DASHBOARD WIDGET (SPEEDS + SQI ORB + WSPOOL GRAPH) ───
@@ -1595,9 +1657,15 @@ fun HomeScreen(
                             isCompactHeight = isCompactHeight,
                             isAnimationsDisabled = isAnimationsDisabled,
                             isAppResumed = isAppResumed,
-                            onOpenSpeedTest = onOpenSpeedTest,
+                        onOpenSpeedTest = onOpenSpeedTest,
                             onOpenDiagnostics = onOpenDiagnostics,
-                            onShowUplinkSwitcher = { showUplinkSwitcherSheet = true }
+                            onShowUplinkSwitcher = {
+                                if (autoPilotEnabled) {
+                                    onOpenAutopilot()
+                                } else {
+                                    showUplinkSwitcherSheet = true
+                                }
+                            }
                         )
 
                         Spacer(modifier = Modifier.height(if (isCompactHeight) 6.dp else 8.dp))
@@ -1893,7 +1961,7 @@ fun HomeScreen(
                         app.prefsManager.saveWarpProfile(importedProfile)
                         app.config.applyWarpProfile(importedProfile)
                         app.saveConfig()
-                        if (vpnState == VpnUiState.CONNECTED) {
+                        if (!VpnEngineBridge.USE_MASQUE_PRIMARY && vpnState == VpnUiState.CONNECTED) {
                             com.mirrly.tgproxy.service.MirrlyVpnService.restart(context)
                         }
                     },
@@ -1911,7 +1979,7 @@ fun HomeScreen(
                             app.config.applyWarpProfile(updated)
                             app.saveConfig()
                             Toast.makeText(context, context.getString(R.string.vpn_import_key_success_toast), Toast.LENGTH_SHORT).show()
-                            if (vpnState == VpnUiState.CONNECTED) {
+                            if (!VpnEngineBridge.USE_MASQUE_PRIMARY && vpnState == VpnUiState.CONNECTED) {
                                 com.mirrly.tgproxy.service.MirrlyVpnService.restart(context)
                             }
                         } else {
@@ -1962,8 +2030,10 @@ fun HomeScreen(
                 SplitTunnelAppsDialog(
                     vpnColors = effectiveVpnColors,
                     selectedPackages = vpnSplitTunnelPackages,
-                    onSave = { newSelection ->
+                    isAllowlist = vpnSplitTunnelAllowlist,
+                    onSave = { newSelection, newAllowlist ->
                         if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                            masquePrefs.setSplitTunnelAllowlist(newAllowlist)
                             masquePrefs.setSplitTunnelPackages(newSelection)
                             if (newSelection.isNotEmpty() && !masquePrefs.isSplitTunnelEnabled()) {
                                 masquePrefs.setSplitTunnelEnabled(true)
@@ -1973,9 +2043,13 @@ fun HomeScreen(
                                 MasqueVpnService.restart(context)
                             }
                         } else {
+                            app.prefsManager.setVpnSplitTunnelAllowlist(newAllowlist)
                             app.prefsManager.setVpnSplitTunnelPackages(newSelection)
+                            if (newSelection.isNotEmpty() && !app.prefsManager.isVpnSplitTunnelEnabled()) {
+                                app.prefsManager.setVpnSplitTunnelEnabled(true)
+                            }
                             showSplitTunnelAppsDialog = false
-                            if (vpnState == VpnUiState.CONNECTED) {
+                            if (!VpnEngineBridge.USE_MASQUE_PRIMARY && vpnState == VpnUiState.CONNECTED) {
                                 com.mirrly.tgproxy.service.MirrlyVpnService.restart(context)
                             }
                         }
@@ -2036,15 +2110,17 @@ fun HomeScreen(
         val cy = mascotCenterYInRoot
         if (cx != null && cy != null) Offset(cx, cy) else null
     }
-    RonCelebrationOverlay(
-        triggerNonce = ronTriggerNonce,
-        ronOriginInRoot = ronOriginInRoot,
-        mascotCenterInRoot = resolvedMascotCenter,
-        mascotSizePx = mascotSizePx,
-        topBarBottomInRoot = topBarBottomInRoot,
-        mascotMotion = ronMascotMotion,
-        onCelebrationActiveChange = { active -> isRonCelebrating = active }
-    )
+    if (isRonButtonEnabled) {
+        RonCelebrationOverlay(
+            triggerNonce = ronTriggerNonce,
+            ronOriginInRoot = ronOriginInRoot,
+            mascotCenterInRoot = resolvedMascotCenter,
+            mascotSizePx = mascotSizePx,
+            topBarBottomInRoot = topBarBottomInRoot,
+            mascotMotion = ronMascotMotion,
+            onCelebrationActiveChange = { active -> isRonCelebrating = active }
+        )
+    }
     }
 }
 // end of HomeScreen
@@ -2947,6 +3023,7 @@ private fun HomeUptimeStatusBadge(
     telemetryState: State<ProxyLiveTelemetry>,
     currentState: ProxyUiState,
     preflightStage: com.mirrly.tgproxy.service.PreflightStage,
+    autoPilotStatus: com.mirrly.tgproxy.core.AutoPilotCalibrationStatus?,
     warmPoolStatus: com.mirrly.tgproxy.core.WarmPoolStatus?,
     timerState: com.mirrly.tgproxy.service.SleepTimerState,
     protoColors: ProtocolColors,
@@ -2999,6 +3076,11 @@ private fun HomeUptimeStatusBadge(
                 ProxyUiState.CONNECTED -> formatUptime(telemetryState.value.uptimeSeconds)
                 ProxyUiState.CONNECTING -> {
                     when (preflightStage) {
+                        com.mirrly.tgproxy.service.PreflightStage.PHASE_0_AUTOPILOT ->
+                            stringResource(
+                                R.string.autopilot_home_mini_calibrating,
+                                autoPilotStatus?.progressPercent ?: 5
+                            )
                         com.mirrly.tgproxy.service.PreflightStage.PHASE_1_START_SERVER -> "[1/3] СЕРВЕР"
                         com.mirrly.tgproxy.service.PreflightStage.PHASE_2_WARMUP_STREAMS -> {
                             val pool = warmPoolStatus
@@ -3175,6 +3257,7 @@ private fun UnifiedNetworkDashboardWidget(
     val telemetry = telemetryState.value
     val socks5UplinkMode by app.prefsManager.socks5UplinkModeFlow.collectAsState()
     val useWorkerMtproto by app.prefsManager.useWorkerMtprotoFlow.collectAsState()
+    val autoPilotEnabled by app.prefsManager.autoPilotEnabledFlow.collectAsState()
     val activeUplinkChannel = if (isSocks5) socks5UplinkMode else (if (useWorkerMtproto) 0 else 1)
 
     Surface(
@@ -3259,26 +3342,28 @@ private fun UnifiedNetworkDashboardWidget(
                             .springPress()
                     )
 
-                    // Rotary Uplink Dial Icon (Tap to switch Uplink)
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .springPress(onClick = {
-                                HapticHelper.performTapClick(context)
-                                onShowUplinkSwitcher()
-                            }),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        AnimatedUplinkDialIcon(
-                            modifier = Modifier.size(36.dp),
-                            color = protoColors.primary,
-                            secondaryColor = protoColors.light,
-                            strokeWidth = 1.5.dp,
-                            glowIntensity = 0.85f,
-                            activeChannel = activeUplinkChannel,
-                            isAnimated = !isAnimationsDisabled
-                        )
+                    // Rotary Uplink Dial Icon (hidden when Auto-Pilot owns uplink switching)
+                    if (!autoPilotEnabled) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .springPress(onClick = {
+                                    HapticHelper.performTapClick(context)
+                                    onShowUplinkSwitcher()
+                                }),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AnimatedUplinkDialIcon(
+                                modifier = Modifier.size(36.dp),
+                                color = protoColors.primary,
+                                secondaryColor = protoColors.light,
+                                strokeWidth = 1.5.dp,
+                                glowIntensity = 0.85f,
+                                activeChannel = activeUplinkChannel,
+                                isAnimated = !isAnimationsDisabled
+                            )
+                        }
                     }
                 }
 
@@ -3865,6 +3950,7 @@ fun ProtocolSwitcherHeader(
     useWorkerMtproto: Boolean = true,
     socks5UplinkMode: Int = 1,
     pagerProgress: Float? = null,
+    showRonButton: Boolean = false,
     isRonCelebrating: Boolean = false,
     onRonClick: () -> Unit = {},
     onRonOriginPositioned: (Offset) -> Unit = {},
@@ -3905,7 +3991,7 @@ fun ProtocolSwitcherHeader(
             modifier = Modifier.fillMaxWidth()
         ) {
             val rowMaxWidth = maxWidth
-            val ronReservedWidth = 58.dp
+            val ronReservedWidth = if (showRonButton) 58.dp else 0.dp
             val maxCenteredCapsule = (rowMaxWidth - ronReservedWidth * 2f).coerceAtLeast(0.dp)
             val canKeepCapsuleCentered = maxCenteredCapsule >= 216.dp
             val capsuleWidth = if (canKeepCapsuleCentered) {
@@ -4123,19 +4209,21 @@ fun ProtocolSwitcherHeader(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     switcherPill()
-                    RonCelebrationButton(
-                        isCelebrating = isRonCelebrating,
-                        accentColor = switcherAccentColor,
-                        onClick = onRonClick,
-                        onOriginPositioned = onRonOriginPositioned,
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .offset {
-                                val pillRightPx = ((rowMaxWidth + capsuleWidth) / 2f).roundToPx()
-                                val gapPx = 8.dp.roundToPx()
-                                IntOffset(x = pillRightPx + gapPx, y = 0)
-                            }
-                    )
+                    if (showRonButton) {
+                        RonCelebrationButton(
+                            isCelebrating = isRonCelebrating,
+                            accentColor = switcherAccentColor,
+                            onClick = onRonClick,
+                            onOriginPositioned = onRonOriginPositioned,
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .offset {
+                                    val pillRightPx = ((rowMaxWidth + capsuleWidth) / 2f).roundToPx()
+                                    val gapPx = 8.dp.roundToPx()
+                                    IntOffset(x = pillRightPx + gapPx, y = 0)
+                                }
+                        )
+                    }
                 }
             } else {
                 Row(
@@ -4143,12 +4231,14 @@ fun ProtocolSwitcherHeader(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     switcherPill()
-                    RonCelebrationButton(
-                        isCelebrating = isRonCelebrating,
-                        accentColor = switcherAccentColor,
-                        onClick = onRonClick,
-                        onOriginPositioned = onRonOriginPositioned
-                    )
+                    if (showRonButton) {
+                        RonCelebrationButton(
+                            isCelebrating = isRonCelebrating,
+                            accentColor = switcherAccentColor,
+                            onClick = onRonClick,
+                            onOriginPositioned = onRonOriginPositioned
+                        )
+                    }
                 }
             }
         }

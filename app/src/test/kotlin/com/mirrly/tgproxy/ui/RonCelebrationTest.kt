@@ -18,8 +18,14 @@
 
 package com.mirrly.tgproxy.ui
 
+import com.mirrly.tgproxy.service.PreferencesManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.w3c.dom.Element
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 
 class RonCelebrationTest {
 
@@ -67,5 +73,46 @@ class RonCelebrationTest {
         assertEquals(1f, motion.scaleY, 0.0001f)
         assertEquals(0f, motion.rotationYDeg, 0.0001f)
         assertEquals(0f, motion.rotationZDeg, 0.0001f)
+    }
+
+    @Test
+    fun ronButtonPreference_isDisabledByDefault() {
+        assertEquals("ron_button_enabled", PreferencesManager.KEY_RON_BUTTON_ENABLED)
+        assertFalse("ron button and celebration must stay hidden by default", PreferencesManager.RON_BUTTON_ENABLED_DEFAULT)
+    }
+
+    @Test
+    fun subscriberPerksStrings_existAcrossRuEnFaWithoutBlanks() {
+        val requiredKeys = listOf(
+            "settings_group_subscriber_perks",
+            "settings_ron_button_title",
+            "settings_inline_ron_button",
+            "settings_subscriber_perks_desc",
+            "settings_subscriber_perks_suggest",
+            "settings_subscriber_perks_dialog_title",
+            "settings_subscriber_perks_dialog_desc"
+        )
+        val localePaths = listOf(
+            "src/main/res/values/strings.xml",
+            "src/main/res/values-en/strings.xml",
+            "src/main/res/values-fa/strings.xml"
+        )
+        val factory = DocumentBuilderFactory.newInstance()
+        for (relPath in localePaths) {
+            val file = listOf(File(relPath), File("app", relPath), File("..", relPath), File("../app", relPath))
+                .firstOrNull { it.exists() }
+                ?: error("Missing string resource file: $relPath")
+            val doc = factory.newDocumentBuilder().parse(file)
+            val nodes = doc.getElementsByTagName("string")
+            val entries = HashMap<String, String>(nodes.length)
+            for (i in 0 until nodes.length) {
+                val el = nodes.item(i) as Element
+                entries[el.getAttribute("name")] = el.textContent
+            }
+            for (key in requiredKeys) {
+                assertTrue("$relPath must define $key", entries.containsKey(key))
+                assertTrue("$relPath $key must not be blank", entries[key]?.isNotBlank() == true)
+            }
+        }
     }
 }

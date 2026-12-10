@@ -31,6 +31,7 @@ pub struct DnsQueryPacket {
     pub qtype: u16,
     pub qclass: u16,
     pub question_end: usize,
+    pub route: super::DnsRouteDecision,
     pub wire_query: Vec<u8>,
 }
 
@@ -193,7 +194,8 @@ fn inspect_outbound_ipv4(
         return OutboundDnsAction::ImmediateTunReply(Bytes::from(reply));
     }
 
-    if !config.routes_to_smart_dns(&parsed.qname) {
+    let route = config.resolve_route(&parsed.qname);
+    if !route.is_smart() {
         if dst_ip == VIRTUAL_DNS_V4 {
             nat.record(src_port, Some(parsed.txid), false);
             rewrite_ipv4_dst_in_place(&mut packet, ihl, CF_TUNNEL_DNS_V4);
@@ -227,6 +229,7 @@ fn inspect_outbound_ipv4(
         qtype: parsed.qtype,
         qclass: parsed.qclass,
         question_end: parsed.question_end,
+        route,
         wire_query: dns_payload.to_vec(),
     })
 }
@@ -289,7 +292,8 @@ fn inspect_outbound_ipv6(
         return Some(OutboundDnsAction::ImmediateTunReply(Bytes::from(reply)));
     }
 
-    if !config.routes_to_smart_dns(&parsed.qname) {
+    let route = config.resolve_route(&parsed.qname);
+    if !route.is_smart() {
         if dst_ip == VIRTUAL_DNS_V6 {
             nat.record(src_port, Some(parsed.txid), true);
             let mut cloned = packet.split();
@@ -323,6 +327,7 @@ fn inspect_outbound_ipv6(
         qtype: parsed.qtype,
         qclass: parsed.qclass,
         question_end: parsed.question_end,
+        route,
         wire_query: dns_payload.to_vec(),
     }))
 }
@@ -1046,5 +1051,41 @@ mod tests {
         assert!(ok.has_ip_answer);
         assert_eq!(u16::from_be_bytes([ok.wire[0], ok.wire[1]]), 0x7777);
         assert_eq!(ok.ttl, Duration::from_secs(120));
+    }
+
+    #[test]
+    fn direct_domain_rule_bypasses_smart_dns_and_aaaa_suppression_in_full_custom() {
+        let rules = vec![super::super::DomainRuleInput {
+            domain: "youtube.com".to_owned(),
+            target: "direct".to_owned(),
+        }];
+        let cfg = SmartDnsConfig::build_extended(
+            "full_custom",
+            "auto",
+            None,
+            "game_auto",
+            None,
+            None,
+            &[],
+            &rules,
+        )
+        .unwrap();
+        let nat = FastDnsNatTable::new();
+
+        for qtype in [QTYPE_A, QTYPE_AAAA] {
+            let q = build_typed_query("www.youtube.com", 0x5522, qtype);
+            let raw = build_udp_ip_packet(
+                IpAddr::V4(Ipv4Addr::new(172, 16, 0, 2)),
+                51111,
+                IpAddr::V4(VIRTUAL_DNS_V4),
+                53,
+                &q,
+            );
+            let action = inspect_outbound_packet(BytesMut::from(raw.as_slice()), &cfg, &nat);
+            assert!(
+                matches!(action, OutboundDnsAction::FastNatForward(_)),
+                "expected FastNatForward for direct domain rule on qtype {qtype}"
+            );
+        }
     }
 }

@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.mirrly.tgproxy.R
 import com.mirrly.tgproxy.core.resolveCountryCodeForEndpoint
 import com.mirrly.tgproxy.service.MirrlyVpnService
+import com.mirrly.tgproxy.service.masque.VpnEngineBridge
 import com.mirrly.tgproxy.service.WarpProfileOrigin
 import com.mirrly.tgproxy.service.WarpSavedProfile
 import com.mirrly.tgproxy.ui.icon.MirrlyIcon
@@ -239,7 +240,7 @@ fun CustomProfilesBottomSheet(
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         profileManager.selectCustomProfile(profile)
 
-                                        if (vpnState == VpnUiState.CONNECTED) {
+                                        if (!VpnEngineBridge.USE_MASQUE_PRIMARY && vpnState == VpnUiState.CONNECTED) {
                                             Toast.makeText(context, context.getString(R.string.vpn_server_toast_switched, profile.name), Toast.LENGTH_SHORT).show()
                                             MirrlyVpnService.restart(context)
                                         } else {

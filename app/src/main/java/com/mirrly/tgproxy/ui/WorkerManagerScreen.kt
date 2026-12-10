@@ -1325,7 +1325,7 @@ private fun GlassWorkerCard(
                     )
 
                     Text(
-                        text = worker.name,
+                        text = worker.name.replace(Regex("""[\r\n\t]+"""), " ").trim(),
                         color = TextWhite,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold,
@@ -1395,7 +1395,8 @@ private fun GlassWorkerCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = if (worker.isDeveloperWorker) stringResource(R.string.wm_official_node_desc) else worker.domain,
+                    text = if (worker.isDeveloperWorker) stringResource(R.string.wm_official_node_desc)
+                    else worker.domain.replace(Regex("""[\r\n\t]+"""), " ").trim(),
                     color = TextMuted,
                     fontSize = 11.5.sp,
                     fontFamily = FontFamily.Monospace,
@@ -1897,6 +1898,13 @@ private fun AddWorkerSheet(
                                     .clip(RoundedCornerShape(8.dp))
                                     .springPress(onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        if (!formResult.domainResult.isValid || formResult.normalizedDomain.isBlank()) {
+                                            val err = formResult.domainResult.userMessage.ifBlank {
+                                                context.getString(R.string.wm_toast_specify_valid)
+                                            }
+                                            Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                                            return@springPress
+                                        }
                                         val cleanDomain = formResult.normalizedDomain
                                         val finalName = formResult.normalizedName.ifBlank {
                                             formResult.domainResult.suggestedName.ifBlank { context.getString(R.string.wm_default_custom_name) }
@@ -1981,13 +1989,16 @@ private fun AddWorkerSheet(
                                 formResult.domainResult.suggestedName.ifBlank { context.getString(R.string.wm_default_custom_name) }
                             }
 
-                            if (cleanDomain.isBlank()) {
-                                Toast.makeText(context, context.getString(R.string.wm_toast_specify_valid), Toast.LENGTH_SHORT).show()
+                            if (formResult.domainResult.status == DomainFormatStatus.DASHBOARD_URL) {
+                                unreachableWarning = formResult.domainResult.userMessage
                                 return@springPress
                             }
 
-                            if (formResult.domainResult.status == DomainFormatStatus.DASHBOARD_URL) {
-                                unreachableWarning = formResult.domainResult.userMessage
+                            if (!formResult.domainResult.isValid || cleanDomain.isBlank()) {
+                                val err = formResult.domainResult.userMessage.ifBlank {
+                                    context.getString(R.string.wm_toast_specify_valid)
+                                }
+                                Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
                                 return@springPress
                             }
 
@@ -2052,6 +2063,8 @@ private fun DeleteWorkerConfirmSheet(
     onConfirm: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
+    val displayName = worker.name.replace(Regex("""[\r\n\t]+"""), " ").trim()
+    val displayDomain = worker.domain.replace(Regex("""[\r\n\t]+"""), " ").trim()
 
     MirrlyModalBottomSheet(onDismissRequest = onDismiss) {
         MirrlyBottomSheetHeader(
@@ -2059,41 +2072,49 @@ private fun DeleteWorkerConfirmSheet(
             onClose = onDismiss
         )
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Text(
-                text = "Подтвердите удаление Cloudflare Worker узла из конфигурации приложения:",
-                fontSize = 12.5.sp,
-                color = TextMuted,
-                lineHeight = 17.sp
-            )
-
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = Color.Transparent,
-                border = BorderStroke(1.dp, AmoledBorder),
-                modifier = Modifier.fillMaxWidth()
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Text(
+                    text = stringResource(R.string.wm_delete_confirm_prompt),
+                    fontSize = 12.5.sp,
+                    color = TextMuted,
+                    lineHeight = 17.sp
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.Transparent,
+                    border = BorderStroke(1.dp, AmoledBorder),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = worker.name,
-                        color = TextWhite,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = worker.domain,
-                        color = TextMuted,
-                        fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = displayName,
+                            color = TextWhite,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = displayDomain,
+                            color = TextMuted,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 

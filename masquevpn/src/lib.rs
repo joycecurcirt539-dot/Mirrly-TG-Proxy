@@ -77,10 +77,16 @@ struct StartConfigPayload {
     dns_preset: String,
     #[serde(default)]
     custom_dns_endpoint: Option<String>,
+    #[serde(default = "default_games_dns_preset")]
+    games_dns_preset: String,
+    #[serde(default)]
+    games_custom_dns_endpoint: Option<String>,
     #[serde(default)]
     enabled_dns_categories: Option<Vec<String>>,
     #[serde(default)]
     custom_smart_domains: Vec<String>,
+    #[serde(default)]
+    domain_rules: Vec<smart_dns::DomainRuleInput>,
 }
 
 fn default_transport() -> String {
@@ -103,6 +109,9 @@ fn default_dns_mode() -> String {
 }
 fn default_dns_preset() -> String {
     "auto".to_owned()
+}
+fn default_games_dns_preset() -> String {
+    "nullsproxy".to_owned()
 }
 
 impl StartConfigPayload {
@@ -166,12 +175,15 @@ impl StartConfigPayload {
     }
 
     fn to_smart_dns_config(&self) -> Result<smart_dns::SmartDnsConfig, String> {
-        smart_dns::SmartDnsConfig::build(
+        smart_dns::SmartDnsConfig::build_extended(
             &self.dns_mode,
             &self.dns_preset,
             self.custom_dns_endpoint.as_deref(),
+            &self.games_dns_preset,
+            self.games_custom_dns_endpoint.as_deref(),
             self.enabled_dns_categories.as_deref(),
             &self.custom_smart_domains,
+            &self.domain_rules,
         )
     }
 }

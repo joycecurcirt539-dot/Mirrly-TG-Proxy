@@ -657,7 +657,7 @@ fun VpnActionDock(
                 )
                 Spacer(modifier = Modifier.width(7.dp))
                 val splitLabel = if (splitTunnelCount > 0) {
-                    "${stringResource(R.string.vpn_action_split_tunnel)} ($splitTunnelCount)"
+                    "${stringResource(R.string.vpn_action_split_tunnel)} · $splitTunnelCount"
                 } else {
                     stringResource(R.string.vpn_action_split_tunnel)
                 }
@@ -922,7 +922,9 @@ fun VpnDnsSelectorDialog(
                     app.prefsManager.setVpnDnsMode(selectedDnsMode)
                     app.config.vpnDnsModeName = selectedDnsMode.name
                     app.saveConfig()
-                    if (vpnState == VpnUiState.CONNECTED) {
+                    if (!com.mirrly.tgproxy.service.masque.VpnEngineBridge.USE_MASQUE_PRIMARY &&
+                        vpnState == VpnUiState.CONNECTED
+                    ) {
                         com.mirrly.tgproxy.service.MirrlyVpnService.restart(context)
                     }
                     onDismiss()

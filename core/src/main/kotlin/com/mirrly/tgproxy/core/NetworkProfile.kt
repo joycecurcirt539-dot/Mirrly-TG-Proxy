@@ -103,7 +103,7 @@ data class NetworkProfile(
     val powerMode: NetworkPowerMode = NetworkPowerMode.ACTIVE,
     val transportSli: TransportSli = TransportSli(),
     val happyEyeballsDelayMs: Long = 200L,
-    val ipFamilyPreference: String = IpFamilyPreference.IPV4_ONLY.name,
+    val ipFamilyPreference: String = IpFamilyPreference.DUAL_STACK.name,
     val webSocketKeepAliveSeconds: Int = 60
 ) {
     val isMobile: Boolean
@@ -112,8 +112,6 @@ data class NetworkProfile(
     fun withGeneration(value: Long): NetworkProfile = copy(generation = value).normalized()
 
     fun withEnvironment(environment: NetworkEnvironment): NetworkProfile {
-        val isMob = environment.transport == NetworkTransport.CELLULAR || environment.metered
-        val keepAlive = if (isMob && screenOn && !powerSaveMode) 15 else 60
         return copy(
             validated = environment.validated,
             suspended = environment.suspended,
@@ -125,12 +123,11 @@ data class NetworkProfile(
             wifi = environment.transport == NetworkTransport.WIFI,
             estimatedDownKbps = environment.estimatedDownKbps,
             estimatedUpKbps = environment.estimatedUpKbps,
-            webSocketKeepAliveSeconds = keepAlive
+            webSocketKeepAliveSeconds = webSocketKeepAliveSeconds.coerceIn(15, 120)
         ).normalized()
     }
 
     fun withRuntime(screenOn: Boolean, powerSaveMode: Boolean): NetworkProfile {
-        val keepAlive = if ((isMobile || metered) && screenOn && !powerSaveMode) 15 else 60
         return copy(
             screenOn = screenOn,
             powerSaveMode = powerSaveMode,
@@ -139,7 +136,7 @@ data class NetworkProfile(
                 !screenOn -> NetworkPowerMode.SCREEN_OFF
                 else -> NetworkPowerMode.ACTIVE
             },
-            webSocketKeepAliveSeconds = keepAlive
+            webSocketKeepAliveSeconds = webSocketKeepAliveSeconds.coerceIn(15, 120)
         ).normalized()
     }
 
@@ -217,7 +214,7 @@ data class NetworkProfile(
                 transportSli = json.optJSONObject("transport_sli")?.let(TransportSli::fromJson)
                     ?: TransportSli(),
                 happyEyeballsDelayMs = json.optLong("happy_eyeballs_delay_ms", 200L),
-                ipFamilyPreference = json.optString("ip_family_preference", IpFamilyPreference.IPV4_ONLY.name),
+                ipFamilyPreference = json.optString("ip_family_preference", IpFamilyPreference.DUAL_STACK.name),
                 webSocketKeepAliveSeconds = json.optInt("websocket_keep_alive_seconds", 60)
             ).normalized()
         }

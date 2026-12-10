@@ -527,6 +527,14 @@ class MainActivity : ComponentActivity() {
                         navigateTo("settings")
                     }
                 }
+                val onOpenAutopilot = remember {
+                    {
+                        settingsInitialCategory = SettingsCategory.AUTOPILOT
+                        expandWallpaperOnSettingsOpen = false
+                        settingsCategoryNonce++
+                        navigateTo("settings")
+                    }
+                }
                 val onOpenLogs = remember { { navigateTo("logs") } }
                 val onOpenHistory = remember { { navigateTo("history") } }
                 val onOpenUpdate = remember { { navigateTo("update") } }
@@ -1130,6 +1138,7 @@ class MainActivity : ComponentActivity() {
                         ) {
                             HomeScreen(
                                 onOpenSettings = onOpenSettings,
+                                onOpenAutopilot = onOpenAutopilot,
                                 onOpenLogs = onOpenLogs,
                                 onOpenHistory = onOpenHistory,
                                 onOpenUpdate = onOpenUpdate,
@@ -1614,6 +1623,58 @@ class MainActivity : ComponentActivity() {
                             },
                             onKeepBlackAndDismiss = {
                                 app.prefsManager.dismissPendingMigratedWallpaperNotice()
+                            }
+                        )
+                    }
+
+                    val pendingCorruptedWorkers by app.prefsManager.pendingCorruptedWorkersFlow.collectAsState()
+                    if (pendingCorruptedWorkers.isNotEmpty() &&
+                        !showOnboarding &&
+                        !showUnofficialDialog &&
+                        !showAiChat &&
+                        pendingCrash == null &&
+                        pendingMigratedWallpaperPreset == null
+                    ) {
+                        CorruptedWorkersRecoverySheet(
+                            corruptedWorkers = pendingCorruptedWorkers,
+                            onDeleteCorrupted = {
+                                val removed = app.prefsManager.deleteCorruptedCustomWorkers()
+                                if (removed > 0) {
+                                    app.config.customCfDomain = app.prefsManager.getActiveWorker().domain
+                                    app.saveConfig()
+                                    Toast.makeText(
+                                        applicationContext,
+                                        getString(R.string.corrupted_worker_deleted_toast),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            onKeepForMemories = {
+                                app.prefsManager.dismissPendingCorruptedWorkersNotice()
+                            }
+                        )
+                    }
+
+                    val pendingNetworkDefaultsNotice by app.prefsManager.pendingNetworkDefaultsNoticeFlow.collectAsState()
+                    if (pendingNetworkDefaultsNotice &&
+                        !showOnboarding &&
+                        !showUnofficialDialog &&
+                        !showAiChat &&
+                        pendingCrash == null &&
+                        pendingMigratedWallpaperPreset == null &&
+                        pendingCorruptedWorkers.isEmpty()
+                    ) {
+                        NetworkDefaultsNoticeSheet(
+                            onAccept = {
+                                app.prefsManager.acceptNetworkDefaultsNotice()
+                            },
+                            onDeclineAndRevert = {
+                                app.prefsManager.declineAndRevertNetworkDefaultsNotice()
+                                Toast.makeText(
+                                    applicationContext,
+                                    getString(R.string.defaults_notice_reverted_toast),
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
                         )
                     }

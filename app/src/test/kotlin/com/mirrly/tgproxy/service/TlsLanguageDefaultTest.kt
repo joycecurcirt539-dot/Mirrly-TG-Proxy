@@ -33,7 +33,7 @@ class TlsLanguageDefaultTest {
     }
 
     @Test
-    fun testFreshInstallDefaultsTlsByLanguage() {
+    fun testFreshInstallDefaultsTlsDisabledAcrossLanguages() {
         val faFresh = PreferencesManager.resolveTlsStartupState(
             langCode = "system",
             systemLanguage = "fa",
@@ -41,12 +41,16 @@ class TlsLanguageDefaultTest {
             storedTlsValue = false,
             v1MigrationDone = false,
             faMigrationDone = false,
-            hasUserOverride = false
+            hasUserOverride = false,
+            v2AllTlsMigrationDone = false,
+            v3AllDisabledMigrationDone = false
         )
-        assertTrue(faFresh.isTlsEnabled)
+        assertFalse(faFresh.isTlsEnabled)
         assertTrue(faFresh.shouldPersistTls)
         assertTrue(faFresh.markV1Migrated)
         assertTrue(faFresh.markFaDefaultMigrated)
+        assertTrue(faFresh.markV2AllTlsMigrated)
+        assertTrue(faFresh.markV3AllDisabledMigrated)
         assertFalse(faFresh.markUserOverride)
 
         val ruFresh = PreferencesManager.resolveTlsStartupState(
@@ -56,80 +60,93 @@ class TlsLanguageDefaultTest {
             storedTlsValue = false,
             v1MigrationDone = false,
             faMigrationDone = false,
-            hasUserOverride = false
+            hasUserOverride = false,
+            v2AllTlsMigrationDone = false,
+            v3AllDisabledMigrationDone = false
         )
         assertFalse(ruFresh.isTlsEnabled)
         assertTrue(ruFresh.shouldPersistTls)
         assertTrue(ruFresh.markV1Migrated)
         assertTrue(ruFresh.markFaDefaultMigrated)
+        assertTrue(ruFresh.markV2AllTlsMigrated)
+        assertTrue(ruFresh.markV3AllDisabledMigrated)
     }
 
     @Test
-    fun testUpgradeFromV1EnablesTlsForExistingPersianUsersAndPreservesManualRuChoice() {
-        val existingFaUser = PreferencesManager.resolveTlsStartupState(
-            langCode = "fa",
-            systemLanguage = "ru",
-            hasStoredTlsValue = true,
-            storedTlsValue = false,
-            v1MigrationDone = true,
-            faMigrationDone = false,
-            hasUserOverride = false
-        )
-        assertTrue(existingFaUser.isTlsEnabled)
-        assertTrue(existingFaUser.shouldPersistTls)
-        assertTrue(existingFaUser.markFaDefaultMigrated)
-
-        val existingRuManualOnUser = PreferencesManager.resolveTlsStartupState(
+    fun testUpgradeFromV2ForceDisablesTlsEvenWithManualUserOverride() {
+        val existingAutoOnUser = PreferencesManager.resolveTlsStartupState(
             langCode = "ru",
             systemLanguage = "ru",
             hasStoredTlsValue = true,
             storedTlsValue = true,
             v1MigrationDone = true,
-            faMigrationDone = false,
-            hasUserOverride = false
+            faMigrationDone = true,
+            hasUserOverride = false,
+            v2AllTlsMigrationDone = true,
+            v3AllDisabledMigrationDone = false
         )
-        assertTrue(existingRuManualOnUser.isTlsEnabled)
-        assertTrue(existingRuManualOnUser.markUserOverride)
-        assertTrue(existingRuManualOnUser.markFaDefaultMigrated)
-    }
+        assertFalse(existingAutoOnUser.isTlsEnabled)
+        assertTrue(existingAutoOnUser.shouldPersistTls)
+        assertTrue(existingAutoOnUser.markV3AllDisabledMigrated)
+        assertFalse(existingAutoOnUser.clearUserOverride)
 
-    @Test
-    fun testManualDisableOnPersianPersistsAcrossRestarts() {
-        val state = PreferencesManager.resolveTlsStartupState(
-            langCode = "fa",
-            systemLanguage = "fa",
+        val existingManualOnUser = PreferencesManager.resolveTlsStartupState(
+            langCode = "ru",
+            systemLanguage = "ru",
             hasStoredTlsValue = true,
-            storedTlsValue = false,
+            storedTlsValue = true,
             v1MigrationDone = true,
             faMigrationDone = true,
-            hasUserOverride = true
+            hasUserOverride = true,
+            v2AllTlsMigrationDone = true,
+            v3AllDisabledMigrationDone = false
         )
-        assertFalse(state.isTlsEnabled)
-        assertFalse(state.shouldPersistTls)
+        assertFalse(existingManualOnUser.isTlsEnabled)
+        assertTrue(existingManualOnUser.shouldPersistTls)
+        assertTrue(existingManualOnUser.markV3AllDisabledMigrated)
+        assertTrue(existingManualOnUser.clearUserOverride)
     }
 
     @Test
-    fun testLanguageChangeTransitions() {
+    fun testManualEnablePersistsAfterV3MigrationAlreadyApplied() {
+        val state = PreferencesManager.resolveTlsStartupState(
+            langCode = "ru",
+            systemLanguage = "ru",
+            hasStoredTlsValue = true,
+            storedTlsValue = true,
+            v1MigrationDone = true,
+            faMigrationDone = true,
+            hasUserOverride = true,
+            v2AllTlsMigrationDone = true,
+            v3AllDisabledMigrationDone = true
+        )
+        assertTrue(state.isTlsEnabled)
+        assertFalse(state.shouldPersistTls)
+        assertFalse(state.markV3AllDisabledMigrated)
+    }
+
+    @Test
+    fun testLanguageChangePreservesTlsStateWithoutAutoEnablingForPersian() {
         val toFa = PreferencesManager.resolveTlsOnLanguageChange(
             previousLangCode = "ru",
             newLangCode = "fa",
             systemLanguage = "ru",
             currentTlsEnabled = false,
-            hasUserOverride = true
+            hasUserOverride = false
         )
-        assertTrue(toFa.shouldUpdateTls)
-        assertTrue(toFa.newTlsEnabled)
-        assertTrue(toFa.clearUserOverride)
+        assertFalse(toFa.shouldUpdateTls)
+        assertFalse(toFa.newTlsEnabled)
+        assertFalse(toFa.clearUserOverride)
 
-        val faBackToRuWithoutOverride = PreferencesManager.resolveTlsOnLanguageChange(
+        val faBackToRuWithManualOn = PreferencesManager.resolveTlsOnLanguageChange(
             previousLangCode = "fa",
             newLangCode = "ru",
             systemLanguage = "ru",
             currentTlsEnabled = true,
-            hasUserOverride = false
+            hasUserOverride = true
         )
-        assertTrue(faBackToRuWithoutOverride.shouldUpdateTls)
-        assertFalse(faBackToRuWithoutOverride.newTlsEnabled)
+        assertFalse(faBackToRuWithManualOn.shouldUpdateTls)
+        assertTrue(faBackToRuWithManualOn.newTlsEnabled)
 
         val faToSystemOnPersianPhone = PreferencesManager.resolveTlsOnLanguageChange(
             previousLangCode = "fa",

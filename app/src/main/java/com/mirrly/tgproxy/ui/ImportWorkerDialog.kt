@@ -282,6 +282,10 @@ fun ImportWorkerDialog(
                             onClick = {
                                 if (isCheckingWorker) return@springPress
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                if (!normalized.domainResult.isValid || cleanDomain.isBlank()) {
+                                    unreachableWarning = normalized.domainResult.userMessage
+                                    return@springPress
+                                }
                                 val finalName = editName.trim().ifBlank { normalized.domainResult.suggestedName.ifBlank { context.getString(R.string.import_worker_default_name) } }
 
                                 scope.launch {

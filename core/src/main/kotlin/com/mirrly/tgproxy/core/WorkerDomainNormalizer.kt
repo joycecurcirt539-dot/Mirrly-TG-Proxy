@@ -31,6 +31,14 @@ enum class DomainFormatStatus {
     INVALID
 }
 
+enum class ForeignConfigKind {
+    NONE,
+    WIREGUARD_AWG,
+    PROXY_URI,
+    WORKER_SCRIPT,
+    STRUCTURED_CONFIG
+}
+
 data class NormalizedDomainResult(
     val rawInput: String,
     val cleanDomain: String,
@@ -68,6 +76,32 @@ object WorkerDomainNormalizer {
         RegexOption.IGNORE_CASE
     )
 
+    private val DOMAIN_LABEL_REGEX = Regex(
+        """^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$"""
+    )
+
+    private val PROXY_URI_REGEX = Regex(
+        """(?:^|\s)(?:vless|vmess|trojan|ss|ssr|hy2|hysteria2|tuic|wireguard|wg|warp)://""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val INI_PAIR_LINE_REGEX = Regex(
+        """^[a-zA-Z0-9_]+\s*=\s*.+$"""
+    )
+
+    private val YAML_PAIR_LINE_REGEX = Regex(
+        """^[a-zA-Z0-9_-]+\s*:\s*.+$"""
+    )
+
+    private val FORBIDDEN_NON_TLD_LABELS = setOf(
+        "js", "ts", "jsx", "tsx", "mjs", "cjs", "json", "toml", "yaml", "yml",
+        "conf", "ini", "cfg", "txt", "log", "kt", "java", "kts", "gradle",
+        "bat", "ps1", "cmd", "exe", "apk", "aab", "ipa", "png", "jpg", "jpeg",
+        "webp", "gif", "svg", "mp4", "mp3", "wav", "pdf", "doc", "docx",
+        "html", "htm", "css", "scss", "pem", "crt", "cer", "ovpn", "url",
+        "get", "set", "env", "kv", "bin", "so", "dll"
+    )
+
     private val HOMOGLYPH_MAP = mapOf(
         'а' to 'a', 'А' to 'A',
         'о' to 'o', 'О' to 'O',
@@ -83,6 +117,103 @@ object WorkerDomainNormalizer {
         'т' to 't', 'Т' to 'T'
     )
 
+    fun detectForeignConfigKind(input: String): ForeignConfigKind {
+        val raw = input.trim()
+        if (raw.isEmpty()) return ForeignConfigKind.NONE
+        val lower = raw.lowercase()
+        if (lower.contains("export default") ||
+            lower.contains("async fetch(") ||
+            lower.contains("addeventlistener(") ||
+            lower.contains("websocketpair") ||
+            lower.contains("new response(") ||
+            lower.contains("compatibility_date") ||
+            lower.contains("compatibility_flags") ||
+            lower.contains("console.log(") ||
+            lower.contains("module.exports")
+        ) {
+            return ForeignConfigKind.WORKER_SCRIPT
+        }
+        if (lower.contains("[interface]") ||
+            lower.contains("[peer]") ||
+            lower.contains("interface]") ||
+            lower.contains("privatekey") ||
+            lower.contains("presharedkey") ||
+            lower.contains("allowedips")
+        ) {
+            return ForeignConfigKind.WIREGUARD_AWG
+        }
+        val iniLineCount = raw.lines().count { line ->
+            INI_PAIR_LINE_REGEX.matches(line.trim())
+        }
+        if (iniLineCount >= 2) {
+            return ForeignConfigKind.WIREGUARD_AWG
+        }
+        if (PROXY_URI_REGEX.containsMatchIn(raw)) {
+            return ForeignConfigKind.PROXY_URI
+        }
+        if ((raw.startsWith("{") && (raw.contains(":") || raw.contains("\"") || raw.contains('\n'))) ||
+            (raw.startsWith("[") && (raw.contains("{") || raw.contains('\n'))) ||
+            lower.contains("\"outbounds\"") ||
+            lower.contains("\"inbounds\"") ||
+            lower.contains("proxy-groups:") ||
+            lower.contains("<!doctype") ||
+            lower.contains("<html") ||
+            lower.contains("<script")
+        ) {
+            return ForeignConfigKind.STRUCTURED_CONFIG
+        }
+        val yamlLineCount = raw.lines().count { line ->
+            val t = line.trim()
+            YAML_PAIR_LINE_REGEX.matches(t) &&
+                !t.startsWith("http://", ignoreCase = true) &&
+                !t.startsWith("https://", ignoreCase = true) &&
+                !t.startsWith("wss://", ignoreCase = true) &&
+                !t.startsWith("ws://", ignoreCase = true) &&
+                !t.startsWith("tg://", ignoreCase = true) &&
+                !t.startsWith("mirrly://", ignoreCase = true) &&
+                !t.startsWith("домен:", ignoreCase = true) &&
+                !t.startsWith("host:", ignoreCase = true) &&
+                !t.startsWith("url:", ignoreCase = true) &&
+                !t.startsWith("worker:", ignoreCase = true) &&
+                !t.startsWith("адрес:", ignoreCase = true) &&
+                !t.startsWith("сервер:", ignoreCase = true)
+        }
+        if (yamlLineCount >= 2) {
+            return ForeignConfigKind.STRUCTURED_CONFIG
+        }
+        return ForeignConfigKind.NONE
+    }
+
+    fun containsWireGuardPrivateKey(input: String): Boolean {
+        return input.contains("privatekey", ignoreCase = true)
+    }
+
+    fun isStoredWorkerCorrupted(worker: WorkerProfile): Boolean {
+        val rawDomain = worker.domain
+        if (rawDomain.isBlank()) return true
+        if (rawDomain.any { it.isWhitespace() || it == '\n' || it == '\r' || it == '\t' }) return true
+        if (worker.name.any { it == '\n' || it == '\r' }) return true
+        if (detectForeignConfigKind(rawDomain) != ForeignConfigKind.NONE) return true
+        val trimmed = rawDomain.trim()
+        if (trimmed.contains("://") || trimmed.contains('/') || trimmed.contains('?') || trimmed.contains('=')) {
+            return true
+        }
+        val ascii = try {
+            IDN.toASCII(trimmed)
+        } catch (_: Exception) {
+            trimmed
+        }
+        if (ascii.equals("localhost", ignoreCase = true) ||
+            ascii.equals("127.0.0.1", ignoreCase = true) ||
+            ascii.equals("0.0.0.0", ignoreCase = true) ||
+            ascii.equals("dash.cloudflare.com", ignoreCase = true) ||
+            ascii.equals("cloudflare.com", ignoreCase = true)
+        ) {
+            return true
+        }
+        return !isValidDomainPattern(ascii)
+    }
+
     fun normalize(input: String): NormalizedDomainResult {
         val trimmed = cleanSurroundingTrash(input)
         if (trimmed.isBlank()) {
@@ -93,6 +224,46 @@ object WorkerDomainNormalizer {
                 status = DomainFormatStatus.EMPTY,
                 userMessage = "Введите публичный адрес воркера (например: my-proxy.username.workers.dev)"
             )
+        }
+
+        when (detectForeignConfigKind(input)) {
+            ForeignConfigKind.WIREGUARD_AWG -> {
+                return NormalizedDomainResult(
+                    rawInput = input,
+                    cleanDomain = "",
+                    suggestedName = "",
+                    status = DomainFormatStatus.INVALID,
+                    userMessage = "Вы вставили конфиг WireGuard или AmneziaWG вместо домена Cloudflare Worker. Укажите адрес вида my-proxy.username.workers.dev"
+                )
+            }
+            ForeignConfigKind.PROXY_URI -> {
+                return NormalizedDomainResult(
+                    rawInput = input,
+                    cleanDomain = "",
+                    suggestedName = "",
+                    status = DomainFormatStatus.INVALID,
+                    userMessage = "Вы вставили VPN-ссылку вместо домена Cloudflare Worker. Укажите адрес вида my-proxy.username.workers.dev"
+                )
+            }
+            ForeignConfigKind.WORKER_SCRIPT -> {
+                return NormalizedDomainResult(
+                    rawInput = input,
+                    cleanDomain = "",
+                    suggestedName = "",
+                    status = DomainFormatStatus.INVALID,
+                    userMessage = "Вы вставили код скрипта или wrangler.toml вместо готового домена воркера. Сначала задеплойте воркер и укажите адрес вида my-proxy.username.workers.dev"
+                )
+            }
+            ForeignConfigKind.STRUCTURED_CONFIG -> {
+                return NormalizedDomainResult(
+                    rawInput = input,
+                    cleanDomain = "",
+                    suggestedName = "",
+                    status = DomainFormatStatus.INVALID,
+                    userMessage = "Вы вставили JSON или YAML конфиг вместо домена Cloudflare Worker. Укажите адрес вида my-proxy.username.workers.dev"
+                )
+            }
+            ForeignConfigKind.NONE -> Unit
         }
 
         // 1. Проверка на Deep Link / Sharing URL (mirrly.app/worker?domain=... или mirrly://...)
@@ -147,11 +318,15 @@ object WorkerDomainNormalizer {
 
         // 5. Поиск валидного FQDN внутри строки (если пользователь вставил текст с логами)
         if (!isValidDomainPattern(clean)) {
-            val foundMatch = FQDN_REGEX.find(homoglyphCleaned)
-            if (foundMatch != null) {
-                var extracted = foundMatch.groupValues[1]
-                if (extracted.contains(":")) extracted = extracted.substringBefore(':')
-                clean = extracted.trim()
+            val validExtracted = FQDN_REGEX.findAll(homoglyphCleaned)
+                .map { match ->
+                    var extracted = match.groupValues[1]
+                    if (extracted.contains(":")) extracted = extracted.substringBefore(':')
+                    extracted.trim()
+                }
+                .firstOrNull { candidate -> isValidDomainPattern(candidate) }
+            if (validExtracted != null) {
+                clean = validExtracted
             }
         }
 
@@ -191,6 +366,15 @@ object WorkerDomainNormalizer {
 
         // Если введен только идентификатор без точки (например, "my-proxy")
         if (!clean.contains(".")) {
+            if (!DOMAIN_LABEL_REGEX.matches(clean)) {
+                return NormalizedDomainResult(
+                    rawInput = input,
+                    cleanDomain = "",
+                    suggestedName = "",
+                    status = DomainFormatStatus.INVALID,
+                    userMessage = "Некорректный адрес узла. Пример: my-proxy.username.workers.dev"
+                )
+            }
             val candidate = "$clean.workers.dev"
             return NormalizedDomainResult(
                 rawInput = input,
@@ -199,6 +383,16 @@ object WorkerDomainNormalizer {
                 candidateDomains = listOf(candidate),
                 status = DomainFormatStatus.NAME_ONLY,
                 userMessage = "Указано только имя воркера. Публичный адрес должен иметь вид: $clean.ваш-аккаунт.workers.dev"
+            )
+        }
+
+        if (!isValidDomainPattern(clean)) {
+            return NormalizedDomainResult(
+                rawInput = input,
+                cleanDomain = "",
+                suggestedName = "",
+                status = DomainFormatStatus.INVALID,
+                userMessage = "Некорректный формат домена. Пример: my-proxy.username.workers.dev"
             )
         }
 
@@ -226,7 +420,19 @@ object WorkerDomainNormalizer {
 
     fun normalizeForm(nameInput: String, domainInput: String): FormNormalizationResult {
         val cleanName = cleanSurroundingTrash(nameInput)
+            .replace(Regex("""[\r\n\t]+"""), " ")
+            .trim()
         val cleanDomain = cleanSurroundingTrash(domainInput)
+
+        if (cleanDomain.isBlank() && detectForeignConfigKind(nameInput) != ForeignConfigKind.NONE) {
+            val foreignRes = normalize(nameInput)
+            return FormNormalizationResult(
+                normalizedDomain = "",
+                normalizedName = "",
+                wasSwapped = true,
+                domainResult = foreignRes
+            )
+        }
 
         val nameLooksLikeDomain = isLikelyDomain(cleanName)
         val domainLooksLikeDomain = isLikelyDomain(cleanDomain)
@@ -234,8 +440,9 @@ object WorkerDomainNormalizer {
         // Случай: пользователь вставил URL/домен в поле названия, а поле домена пустое или содержит обычный текст
         if (nameLooksLikeDomain && !domainLooksLikeDomain) {
             val domainRes = normalize(cleanName)
-            val finalName = if (cleanDomain.isNotBlank() && !cleanDomain.contains("http", ignoreCase = true)) {
-                cleanDomain
+            val safeSwappedName = cleanDomain.replace(Regex("""[\r\n\t]+"""), " ").trim()
+            val finalName = if (safeSwappedName.isNotBlank() && !safeSwappedName.contains("http", ignoreCase = true)) {
+                safeSwappedName
             } else {
                 domainRes.suggestedName
             }
@@ -385,10 +592,14 @@ object WorkerDomainNormalizer {
     }
 
     private fun isValidDomainPattern(domain: String): Boolean {
-        if (domain.isBlank() || !domain.contains(".")) return false
+        if (domain.isBlank() || domain.length > 253 || !domain.contains(".")) return false
+        if (domain.any { it.isWhitespace() || it in "=[]<>\"'`/\\:;?#@!&*+," }) return false
         val parts = domain.split('.')
-        if (parts.any { it.isBlank() }) return false
+        if (parts.size < 2 || parts.any { !DOMAIN_LABEL_REGEX.matches(it) }) return false
         val tld = parts.last()
-        return tld.length >= 2 && tld.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
+        val tldLower = tld.lowercase()
+        if (tldLower in FORBIDDEN_NON_TLD_LABELS) return false
+        return (tld.length >= 2 && tld.all { it in 'a'..'z' || it in 'A'..'Z' }) ||
+            (tldLower.startsWith("xn--") && tldLower.length > 4)
     }
 }

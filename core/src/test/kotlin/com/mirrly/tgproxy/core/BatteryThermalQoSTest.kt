@@ -171,4 +171,76 @@ class BatteryThermalQoSTest {
         )
         assertEquals(QoSThrottleLevel.NONE, engine.currentThrottleLevel)
     }
+
+    @Test
+    fun testTimedTemperatureSlopeAndBatteryCurrentTriggerQoSWithHysteresis() {
+        val engine = BatteryThermalQoSEngine(isEnabled = true)
+        engine.updateState(
+            batteryPercent = 80,
+            isCharging = false,
+            isPowerSaveMode = false,
+            thermalStatus = BatteryThermalQoSEngine.THERMAL_STATUS_NONE,
+            tempTenthsC = 360,
+            currentNowMa = 420,
+            nowMs = 1_000L
+        )
+        assertEquals(QoSThrottleLevel.NONE, engine.currentThrottleLevel)
+
+        // +2.0C rise over 30s (+4.0C/min) while at 38.0C -> triggers SEVERE immediately
+        engine.updateState(
+            batteryPercent = 79,
+            isCharging = false,
+            isPowerSaveMode = false,
+            thermalStatus = BatteryThermalQoSEngine.THERMAL_STATUS_NONE,
+            tempTenthsC = 380,
+            currentNowMa = 750,
+            nowMs = 31_000L
+        )
+        assertEquals(QoSThrottleLevel.SEVERE, engine.currentThrottleLevel)
+
+        // Cooling down at 50s (< 60s hysteresis) must stay throttled
+        engine.updateState(
+            batteryPercent = 78,
+            isCharging = false,
+            isPowerSaveMode = false,
+            thermalStatus = BatteryThermalQoSEngine.THERMAL_STATUS_NONE,
+            tempTenthsC = 340,
+            currentNowMa = 350,
+            nowMs = 50_000L
+        )
+        assertEquals(QoSThrottleLevel.SEVERE, engine.currentThrottleLevel)
+
+        // After >= 60s sustained cool window, hysteresis allows de-escalation
+        engine.updateState(
+            batteryPercent = 77,
+            isCharging = false,
+            isPowerSaveMode = false,
+            thermalStatus = BatteryThermalQoSEngine.THERMAL_STATUS_NONE,
+            tempTenthsC = 335,
+            currentNowMa = 350,
+            nowMs = 115_000L
+        )
+        assertEquals(QoSThrottleLevel.NONE, engine.currentThrottleLevel)
+
+        // High battery discharge (> 900 mA avg) while unplugged triggers MODERATE when sustained across samples
+        engine.updateState(
+            batteryPercent = 76,
+            isCharging = false,
+            isPowerSaveMode = false,
+            thermalStatus = BatteryThermalQoSEngine.THERMAL_STATUS_NONE,
+            tempTenthsC = 335,
+            currentNowMa = 1250,
+            nowMs = 135_000L
+        )
+        engine.updateState(
+            batteryPercent = 75,
+            isCharging = false,
+            isPowerSaveMode = false,
+            thermalStatus = BatteryThermalQoSEngine.THERMAL_STATUS_NONE,
+            tempTenthsC = 335,
+            currentNowMa = 1250,
+            nowMs = 155_000L
+        )
+        assertEquals(QoSThrottleLevel.MODERATE, engine.currentThrottleLevel)
+    }
 }

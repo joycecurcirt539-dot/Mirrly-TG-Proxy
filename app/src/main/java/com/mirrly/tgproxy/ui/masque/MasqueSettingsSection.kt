@@ -66,6 +66,7 @@ import com.mirrly.tgproxy.service.masque.MasquePreferences
 import com.mirrly.tgproxy.service.masque.MasqueVpnService
 import com.mirrly.tgproxy.ui.InertialSpringSwitch
 import com.mirrly.tgproxy.ui.SettingsActionRow
+import com.mirrly.tgproxy.ui.SettingsHelpButton
 import com.mirrly.tgproxy.ui.SettingsInlineReveal
 import com.mirrly.tgproxy.ui.SettingsRowDivider
 import com.mirrly.tgproxy.ui.SettingsSwitchRow
@@ -82,6 +83,7 @@ fun MasqueSettingsSection(
     vpnState: VpnUiState,
     onOpenAccountSheet: () -> Unit,
     onOpenSplitTunnelApps: () -> Unit,
+    onOpenDnsRoutingRules: () -> Unit,
     expandedInfoKey: String?,
     onToggleInfo: (String) -> Unit
 ) {
@@ -101,14 +103,17 @@ fun MasqueSettingsSection(
     val dnsMode by masquePrefs.dnsModeFlow.collectAsState()
     val dnsPreset by masquePrefs.dnsPresetFlow.collectAsState()
     val customDnsEndpoint by masquePrefs.customDnsEndpointFlow.collectAsState()
+    val gamesDnsPreset by masquePrefs.gamesDnsPresetFlow.collectAsState()
+    val gamesCustomDnsEndpoint by masquePrefs.gamesCustomDnsEndpointFlow.collectAsState()
     val enabledCategories by masquePrefs.enabledDnsCategoriesFlow.collectAsState()
     val customSmartDomains by masquePrefs.customSmartDomainsFlow.collectAsState()
+    val domainDnsRules by masquePrefs.domainDnsRulesFlow.collectAsState()
+    val appDnsRules by masquePrefs.appDnsRulesFlow.collectAsState()
     val vpnStatus by MasqueVpnService.vpnStatus.collectAsState()
 
     var customDnsDraft by rememberSaveable(customDnsEndpoint) { mutableStateOf(customDnsEndpoint) }
-    var customDomainsExpanded by rememberSaveable { mutableStateOf(false) }
-    var newDomainDraft by rememberSaveable { mutableStateOf("") }
-    var armedDeleteDomain by remember { mutableStateOf<String?>(null) }
+    var gamesDnsExpanded by rememberSaveable { mutableStateOf(false) }
+    var customGamesDnsDraft by rememberSaveable(gamesCustomDnsEndpoint) { mutableStateOf(gamesCustomDnsEndpoint) }
 
     fun restartIfConnected() {
         if (MasqueVpnService.isRunning || vpnState == VpnUiState.CONNECTED) {
@@ -169,6 +174,7 @@ fun MasqueSettingsSection(
         MasquePreferences.DNS_PRESET_MALW -> "dns.malw.link"
         MasquePreferences.DNS_PRESET_DNS_AI -> "dns.dns-ai.ru"
         MasquePreferences.DNS_PRESET_MAGICDNS -> "magicdns.ru"
+        MasquePreferences.DNS_PRESET_ASTRACAT -> "dns.astracat.ru"
         MasquePreferences.DNS_PRESET_CUSTOM -> customDnsEndpoint.ifBlank { "d.webshiftvpn.ru" }
         else -> "d.webshiftvpn.ru · malw"
     }
@@ -183,6 +189,24 @@ fun MasqueSettingsSection(
             }
         }
         else -> stringResource(R.string.masque_dns_status_ready, presetTargetLabel)
+    }
+    val gamesTargetLabel = when (gamesDnsPreset) {
+        MasquePreferences.DNS_PRESET_NULLSPROXY -> "Null's Proxy"
+        MasquePreferences.DNS_PRESET_WEBSHIFT -> "WebShift"
+        MasquePreferences.DNS_PRESET_GAME_AUTO -> stringResource(R.string.masque_dns_preset_game_auto)
+        MasquePreferences.DNS_PRESET_CUSTOM -> gamesCustomDnsEndpoint.ifBlank { stringResource(R.string.masque_dns_preset_custom) }
+        else -> "Null's Proxy"
+    }
+    val liveGamesLine = when {
+        vpnState == VpnUiState.CONNECTED && vpnStatus.activeGameDnsProvider.isNotBlank() -> {
+            val rtt = vpnStatus.gameDnsLatencyMs
+            if (rtt != null && rtt > 0) {
+                stringResource(R.string.masque_dns_games_status_live, vpnStatus.activeGameDnsProvider, rtt)
+            } else {
+                stringResource(R.string.masque_dns_games_status_ready, vpnStatus.activeGameDnsProvider)
+            }
+        }
+        else -> stringResource(R.string.masque_dns_games_status_ready, gamesTargetLabel)
     }
 
     Column(
@@ -237,7 +261,6 @@ fun MasqueSettingsSection(
                     modifier = Modifier.weight(1f),
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        armedDeleteDomain = null
                         masquePrefs.setDnsMode(modeId)
                         restartIfConnected()
                     }
@@ -287,14 +310,15 @@ fun MasqueSettingsSection(
                     }
                 }
 
-                // Row 2 of Smart DNS server presets (3 balanced chips)
+                // Row 2 of Smart DNS server presets (4 compact chips)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     listOf(
                         MasquePreferences.DNS_PRESET_DNS_AI to stringResource(R.string.masque_dns_preset_dns_ai),
                         MasquePreferences.DNS_PRESET_MAGICDNS to stringResource(R.string.masque_dns_preset_magicdns),
+                        MasquePreferences.DNS_PRESET_ASTRACAT to stringResource(R.string.masque_dns_preset_astracat),
                         MasquePreferences.DNS_PRESET_CUSTOM to stringResource(R.string.masque_dns_preset_custom)
                     ).forEach { (presetId, label) ->
                         MasqueSegmentedChip(
@@ -302,7 +326,7 @@ fun MasqueSettingsSection(
                             isSelected = dnsPreset == presetId,
                             accentColor = accentColor,
                             modifier = Modifier.weight(1f),
-                            fontSizeSp = 11f,
+                            fontSizeSp = 10.5f,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 masquePrefs.setDnsPreset(presetId)
@@ -388,6 +412,180 @@ fun MasqueSettingsSection(
                     }
                 }
 
+                // Gaming DNS sub-collapse (active when Full DNS or Games category is enabled)
+                AnimatedVisibility(
+                    visible = dnsMode == MasquePreferences.DNS_MODE_FULL ||
+                        MasquePreferences.CAT_GAMES in enabledCategories,
+                    enter = expandVertically(tween(180)) + fadeIn(tween(150)),
+                    exit = shrinkVertically(tween(150)) + fadeOut(tween(120))
+                ) {
+                    val gamesChevronRot by animateFloatAsState(
+                        targetValue = if (gamesDnsExpanded) 180f else 0f,
+                        animationSpec = tween(180),
+                        label = "masqueGamesDnsChevron"
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .springPress(onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    gamesDnsExpanded = !gamesDnsExpanded
+                                })
+                                .padding(vertical = 3.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.masque_dns_games_preset_label),
+                                color = TextWhite.copy(alpha = 0.90f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = liveGamesLine,
+                                    color = accentColor,
+                                    fontSize = 10.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_chevron_down),
+                                    contentDescription = null,
+                                    tint = if (gamesDnsExpanded) accentColor else TextMuted,
+                                    modifier = Modifier
+                                        .size(15.dp)
+                                        .rotate(gamesChevronRot)
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = gamesDnsExpanded,
+                            enter = expandVertically(tween(180)) + fadeIn(tween(150)),
+                            exit = shrinkVertically(tween(150)) + fadeOut(tween(120))
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    listOf(
+                                        MasquePreferences.DNS_PRESET_NULLSPROXY to stringResource(R.string.masque_dns_preset_nullsproxy),
+                                        MasquePreferences.DNS_PRESET_WEBSHIFT to stringResource(R.string.masque_dns_preset_webshift),
+                                        MasquePreferences.DNS_PRESET_GAME_AUTO to stringResource(R.string.masque_dns_preset_game_auto),
+                                        MasquePreferences.DNS_PRESET_CUSTOM to stringResource(R.string.masque_dns_preset_custom)
+                                    ).forEach { (presetId, label) ->
+                                        MasqueSegmentedChip(
+                                            label = label,
+                                            isSelected = gamesDnsPreset == presetId,
+                                            accentColor = accentColor,
+                                            modifier = Modifier.weight(1f),
+                                            fontSizeSp = 10.5f,
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                masquePrefs.setGamesDnsPreset(presetId)
+                                                if (presetId != MasquePreferences.DNS_PRESET_CUSTOM || gamesCustomDnsEndpoint.isNotBlank()) {
+                                                    restartIfConnected()
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+
+                                AnimatedVisibility(
+                                    visible = gamesDnsPreset == MasquePreferences.DNS_PRESET_CUSTOM,
+                                    enter = expandVertically(tween(180)) + fadeIn(tween(160)),
+                                    exit = shrinkVertically(tween(160)) + fadeOut(tween(120))
+                                ) {
+                                    val commitGamesCustom = {
+                                        val trimmed = customGamesDnsDraft.trim()
+                                        if (trimmed.isNotEmpty() && trimmed != gamesCustomDnsEndpoint) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            masquePrefs.setGamesCustomDnsEndpoint(trimmed)
+                                            focusManager.clearFocus()
+                                            restartIfConnected()
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .border(1.dp, AmoledBorder, RoundedCornerShape(8.dp))
+                                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            if (customGamesDnsDraft.isEmpty()) {
+                                                Text(
+                                                    text = stringResource(R.string.masque_dns_custom_hint),
+                                                    color = TextMuted,
+                                                    fontSize = 11.5.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            BasicTextField(
+                                                value = customGamesDnsDraft,
+                                                onValueChange = { customGamesDnsDraft = it },
+                                                singleLine = true,
+                                                textStyle = TextStyle(
+                                                    color = TextWhite,
+                                                    fontSize = 12.sp,
+                                                    fontFamily = FontFamily.Monospace
+                                                ),
+                                                cursorBrush = SolidColor(accentColor),
+                                                keyboardOptions = KeyboardOptions(
+                                                    keyboardType = KeyboardType.Uri,
+                                                    imeAction = ImeAction.Done
+                                                ),
+                                                keyboardActions = KeyboardActions(onDone = { commitGamesCustom() }),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .border(1.dp, accentColor.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                                                .springPress(onClick = commitGamesCustom)
+                                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.masque_dns_custom_apply),
+                                                color = accentColor,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // YouTube & Twitch foreign-region ads notice in Full DNS mode
                 AnimatedVisibility(
                     visible = dnsMode == MasquePreferences.DNS_MODE_FULL,
@@ -402,7 +600,7 @@ fun MasqueSettingsSection(
         }
     }
 
-    // Sub-controls specific to Selective mode (7 category filters + YouTube/Twitch disclaimer + Custom domains)
+    // Sub-controls specific to Selective mode (7 category filters + YouTube/Twitch disclaimer)
     AnimatedVisibility(
         visible = dnsMode == MasquePreferences.DNS_MODE_SMART,
         enter = expandVertically(tween(180)) + fadeIn(tween(160)),
@@ -462,194 +660,60 @@ fun MasqueSettingsSection(
                     }
                 }
             }
+        }
+    }
 
+    // Per-site & Per-app DNS routing rules (available in both Selective & Full DNS modes)
+    AnimatedVisibility(
+        visible = dnsMode != MasquePreferences.DNS_MODE_STANDARD,
+        enter = expandVertically(tween(180)) + fadeIn(tween(160)),
+        exit = shrinkVertically(tween(160)) + fadeOut(tween(120))
+    ) {
+        val rulesInfoVisible = expandedInfoKey == "masque_dns_rules"
+        val totalRulesCount = appDnsRules.size + domainDnsRules.size +
+            customSmartDomains.count { legacy -> domainDnsRules.none { it.domain == legacy } }
+        Column(modifier = Modifier.fillMaxWidth()) {
             SettingsRowDivider()
-
-            val chevronRotation by animateFloatAsState(
-                targetValue = if (customDomainsExpanded) 180f else 0f,
-                animationSpec = tween(180),
-                label = "masqueCustomDomainsChevron"
-            )
-
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .springPress(onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onOpenDnsRoutingRules()
+                    })
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .springPress(onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            customDomainsExpanded = !customDomainsExpanded
-                            if (!customDomainsExpanded) {
-                                armedDeleteDomain = null
-                            }
-                        }),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = if (customSmartDomains.isEmpty()) {
-                            stringResource(R.string.masque_dns_domains_row)
-                        } else {
-                            stringResource(R.string.masque_dns_domains_count, customSmartDomains.size)
-                        },
-                        color = TextWhite,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        SettingsTitleWithHelp(
+                            title = if (totalRulesCount == 0) {
+                                stringResource(R.string.masque_dns_rules_row)
+                            } else {
+                                stringResource(R.string.masque_dns_rules_count, totalRulesCount)
+                            },
+                            accentColor = accentColor,
+                            isInfoVisible = rulesInfoVisible,
+                            onToggleInfo = { onToggleInfo("masque_dns_rules") },
+                            clickableTitle = false
+                        )
+                    }
                     Icon(
-                        painter = painterResource(id = R.drawable.ic_chevron_down),
+                        painter = painterResource(id = R.drawable.ic_chevron_right),
                         contentDescription = null,
-                        tint = if (customDomainsExpanded) accentColor else TextMuted,
-                        modifier = Modifier
-                            .size(16.dp)
-                            .rotate(chevronRotation)
+                        tint = accentColor,
+                        modifier = Modifier.size(14.dp)
                     )
                 }
 
-                AnimatedVisibility(
-                    visible = customDomainsExpanded,
-                    enter = expandVertically(tween(180)) + fadeIn(tween(150)),
-                    exit = shrinkVertically(tween(150)) + fadeOut(tween(120))
-                ) {
-                    val commitDomainAdd = {
-                        if (masquePrefs.addCustomSmartDomain(newDomainDraft)) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            newDomainDraft = ""
-                            armedDeleteDomain = null
-                            focusManager.clearFocus()
-                            restartIfConnected()
-                        }
-                    }
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .border(1.dp, AmoledBorder, RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                if (newDomainDraft.isEmpty()) {
-                                    Text(
-                                        text = stringResource(R.string.masque_dns_domain_hint),
-                                        color = TextMuted,
-                                        fontSize = 11.5.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                BasicTextField(
-                                    value = newDomainDraft,
-                                    onValueChange = { newDomainDraft = it },
-                                    singleLine = true,
-                                    textStyle = TextStyle(
-                                        color = TextWhite,
-                                        fontSize = 12.sp,
-                                        fontFamily = FontFamily.Monospace
-                                    ),
-                                    cursorBrush = SolidColor(accentColor),
-                                    keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Uri,
-                                        imeAction = ImeAction.Done
-                                    ),
-                                    keyboardActions = KeyboardActions(onDone = { commitDomainAdd() }),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .border(1.dp, accentColor.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
-                                    .springPress(onClick = commitDomainAdd)
-                                    .padding(horizontal = 11.dp, vertical = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.masque_dns_domain_add),
-                                    color = accentColor,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-
-                        customSmartDomains.forEach { domain ->
-                            val isArmed = armedDeleteDomain == domain
-                            val deleteTint = Color(0xFFFF1744)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 3.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = domain,
-                                    color = TextWhite,
-                                    fontSize = 12.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .border(
-                                            1.dp,
-                                            if (isArmed) deleteTint else AmoledBorder,
-                                            RoundedCornerShape(7.dp)
-                                        )
-                                        .springPress(onClick = {
-                                            if (isArmed) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                armedDeleteDomain = null
-                                                masquePrefs.removeCustomSmartDomain(domain)
-                                                restartIfConnected()
-                                            } else {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                armedDeleteDomain = domain
-                                            }
-                                        })
-                                        .padding(horizontal = if (isArmed) 8.dp else 6.dp, vertical = 4.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (isArmed) {
-                                        Text(
-                                            text = stringResource(R.string.masque_dns_domain_delete_confirm),
-                                            color = deleteTint,
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1
-                                        )
-                                    } else {
-                                        Icon(
-                                            painter = painterResource(id = R.drawable.ic_trash),
-                                            contentDescription = null,
-                                            tint = TextMuted,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                SettingsInlineReveal(
+                    visible = rulesInfoVisible,
+                    description = stringResource(R.string.masque_dns_rules_inline_help),
+                    accentColor = accentColor
+                )
             }
         }
     }

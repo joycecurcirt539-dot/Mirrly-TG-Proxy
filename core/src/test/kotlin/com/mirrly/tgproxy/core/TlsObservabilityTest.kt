@@ -159,9 +159,10 @@ class TlsObservabilityTest {
             "ALPN must negotiate standard HTTP/1.1"
         )
 
-        // 4. In-memory session resumption configured safely
+        // 4. In-memory session resumption configured safely (128 or 256 sessions)
         assertTrue(
-            wsCode.contains("Resumption::in_memory_sessions(128)"),
+            wsCode.contains("Resumption::in_memory_sessions(256)") ||
+                wsCode.contains("Resumption::in_memory_sessions(128)"),
             "Resumption must use standard in_memory_sessions without disabling security"
         )
 

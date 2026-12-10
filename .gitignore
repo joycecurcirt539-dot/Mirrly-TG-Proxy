@@ -46,11 +46,11 @@ captures/
 # OS specific files
 .DS_Store
 Thumbs.db
-*.log
 
 # Native C++ build files
 .cxx/
 app/.cxx/
+.externalNativeBuild/
 
 # Verification and temporary tool directories
 .verify_check/
@@ -112,6 +112,16 @@ __pycache__/
 build_release.log
 temp_*.md
 test_*.md
+release_notes*.md
+RELEASE_NOTES*.md
+crash_*.txt
+dump_*.txt
+*.hprof
+*.jfr
+*.rej
+.env
+.env.*
+!.env.example
 .system_generated/
 
 # Agent local config & skills (Repository Cleanliness Rule)

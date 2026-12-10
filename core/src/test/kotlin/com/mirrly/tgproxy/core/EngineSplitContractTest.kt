@@ -171,13 +171,13 @@ class EngineSplitContractTest {
             NativeProxy.setBatteryQoSLevel(QoSThrottleLevel.NONE)
             NativeProxy.setSocketBufferSizes(65536, 65536)
             NativeProxy.onScreenWakeup()
-            NativeProxy.setVpnTlsEnabled(false)
-            assertFalse(NativeProxy.isVpnTlsEnabled())
             NativeProxy.setVpnTlsEnabled(true)
             assertTrue(NativeProxy.isVpnTlsEnabled())
+            NativeProxy.setVpnTlsEnabled(false)
+            assertFalse(NativeProxy.isVpnTlsEnabled())
             assertFalse(NativeProxy.isVpnLibraryLoaded, "VpnLibrary must remain unloaded before VPN usage")
         } finally {
-            NativeProxy.setVpnTlsEnabled(true)
+            NativeProxy.setVpnTlsEnabled(false)
         }
     }
 
@@ -210,8 +210,8 @@ class EngineSplitContractTest {
     }
 
     @Test
-    fun `VPN TLS state defaults to enabled when native library is not loaded`() {
-        assertTrue(NativeProxy.isVpnTlsEnabled())
+    fun `VPN TLS state defaults to disabled when native library is not loaded`() {
+        assertFalse(NativeProxy.isVpnTlsEnabled())
         assertFalse(NativeProxy.isVpnStarted)
     }
 

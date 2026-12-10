@@ -10,6 +10,7 @@
 
 package com.mirrly.tgproxy.ui
 
+import com.mirrly.tgproxy.core.IpFamilyPreference
 import com.mirrly.tgproxy.core.ProxyConfig
 import com.mirrly.tgproxy.core.SpeedPreset
 import com.mirrly.tgproxy.core.NagleMode
@@ -100,19 +101,26 @@ class AdvancedSettingsModeTest {
     fun testDefaultProxyConfigHasCleanSimpleModeDefaults() {
         val config = ProxyConfig()
 
-        // In simple mode, auto speed preset and auto tcp_nodelay are active by default
+        // In simple mode, auto speed preset and TCP_NODELAY (Nagle disabled) are active by default
         assertEquals(SpeedPreset.AUTO.name, config.speedPresetName)
         assertEquals(SpeedPreset.AUTO, config.speedPreset)
         assertTrue(config.isAutoSpeedPreset)
-        assertEquals(NagleMode.ENABLED.name, config.tcpNoDelayModeName)
-        assertEquals(NagleMode.ENABLED, config.nagleMode)
-        assertFalse(config.tcpNoDelay)
+        assertEquals(NagleMode.DISABLED.name, config.tcpNoDelayModeName)
+        assertEquals(NagleMode.DISABLED, config.nagleMode)
+        assertTrue(config.tcpNoDelay)
         assertTrue(config.warpUserEndpointOverride.isEmpty())
         assertEquals(0, config.bufferSizeBytes)
         assertFalse(config.isBatteryGuardEnabled)
         assertFalse(config.batteryGuardStopOnPowerSave)
-        assertFalse(config.isAdaptiveQoSEnabled)
-        assertTrue(config.isTlsRecordPaddingEnabled)
+        assertTrue(config.isAdaptiveQoSEnabled)
+        assertTrue(config.isDialThrottlingEnabled)
+        assertFalse(config.isTlsRecordPaddingEnabled)
+        assertTrue(config.isFlowsealPerDcEnabled)
+        assertTrue(config.isTlsSplitAllDomainsEnabled)
+        assertTrue(config.isWsHttpFallbackEnabled)
+        assertTrue(config.isSocks5SafeMediaHandshakeEnabled)
+        assertTrue(config.isMediaCdnStripeEnabled)
+        assertEquals(IpFamilyPreference.DUAL_STACK.name, config.ipFamilyPreferenceName)
         assertEquals(60, config.webSocketKeepAliveSeconds)
     }
 

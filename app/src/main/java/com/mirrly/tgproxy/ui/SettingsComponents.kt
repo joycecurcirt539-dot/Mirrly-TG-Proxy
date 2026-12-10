@@ -105,6 +105,7 @@ import com.mirrly.tgproxy.ui.theme.springPress
 
 enum class SettingsCategory(@StringRes val titleRes: Int) {
     NETWORK(R.string.settings_category_network),
+    AUTOPILOT(R.string.settings_category_autopilot),
     APPEARANCE(R.string.settings_category_appearance),
     SYSTEM(R.string.settings_category_system),
     ABOUT(R.string.settings_category_about)
@@ -227,10 +228,10 @@ fun SettingsTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = adaptive.horizontalPadding),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val categoryFontSize = if (adaptive.isCompact) 10.sp else 11.sp
+            val categoryFontSize = if (adaptive.isCompact) 9.5.sp else 10.sp
             SettingsCategory.entries.forEach { category ->
                 val isSelected = selectedCategory == category
                 val chipBg by animateColorAsState(
@@ -269,7 +270,7 @@ fun SettingsTopBar(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                            .padding(vertical = 8.dp, horizontal = 2.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -549,6 +550,8 @@ fun SettingsSwitchRow(
     statusColor: Color = TextMuted,
     extraHint: String? = null,
     extraHintColor: Color = TextMuted,
+    enabled: Boolean = true,
+    lockedHint: String? = null,
     onMoreDetailsClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     expandedContent: (@Composable ColumnScope.() -> Unit)? = null
@@ -596,10 +599,11 @@ fun SettingsSwitchRow(
                         isInfoVisible = isInfoVisible,
                         onToggleInfo = { onToggleInfo(rowKey) }
                     )
-                    if (!statusText.isNullOrBlank()) {
+                    val effectiveStatus = if (!enabled && !lockedHint.isNullOrBlank()) lockedHint else statusText
+                    if (!effectiveStatus.isNullOrBlank()) {
                         Text(
-                            text = statusText,
-                            color = statusColor,
+                            text = effectiveStatus,
+                            color = if (!enabled && !lockedHint.isNullOrBlank()) accentColor.copy(alpha = 0.85f) else statusColor,
                             fontSize = 11.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -611,7 +615,8 @@ fun SettingsSwitchRow(
             InertialSpringSwitch(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
-                activeColor = accentColor
+                activeColor = accentColor,
+                enabled = enabled
             )
         }
 

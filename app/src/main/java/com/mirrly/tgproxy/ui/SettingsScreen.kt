@@ -77,6 +77,7 @@ import com.mirrly.tgproxy.service.cloudflare.ServerAuthState
 import com.mirrly.tgproxy.service.masque.MasquePreferences
 import com.mirrly.tgproxy.service.masque.MasqueVpnService
 import com.mirrly.tgproxy.service.masque.VpnEngineBridge
+import com.mirrly.tgproxy.ui.masque.DnsRoutingRulesSheet
 import com.mirrly.tgproxy.ui.masque.MasqueAccountSheet
 import com.mirrly.tgproxy.ui.theme.VpnThemeManager
 import com.mirrly.tgproxy.ui.theme.VpnUiState
@@ -208,16 +209,19 @@ fun SettingsScreen(
     val vpnState = if (VpnEngineBridge.USE_MASQUE_PRIMARY) masqueVpnState else legacyVpnState
     val masquePrefs = remember { MasquePreferences.getInstance(context) }
     val masqueSplitPackages by masquePrefs.splitTunnelPackagesFlow.collectAsState()
+    val masqueSplitAllowlist by masquePrefs.splitTunnelAllowlistFlow.collectAsState()
     val vpnSplitTunnelEnabled by app.prefsManager.vpnSplitTunnelEnabledFlow.collectAsState()
-    val vpnSplitTunnelAllowlist by app.prefsManager.vpnSplitTunnelAllowlistFlow.collectAsState()
+    val legacySplitTunnelAllowlist by app.prefsManager.vpnSplitTunnelAllowlistFlow.collectAsState()
     val legacySplitTunnelPackages by app.prefsManager.vpnSplitTunnelPackagesFlow.collectAsState()
     val vpnSplitTunnelPackages = if (VpnEngineBridge.USE_MASQUE_PRIMARY) masqueSplitPackages else legacySplitTunnelPackages
+    val vpnSplitTunnelAllowlist = if (VpnEngineBridge.USE_MASQUE_PRIMARY) masqueSplitAllowlist else legacySplitTunnelAllowlist
     val vpnDnsMode by app.prefsManager.vpnDnsModeFlow.collectAsState()
     val vpnCustomDnsIps by app.prefsManager.vpnCustomDnsIpsFlow.collectAsState()
 
     var showVpnDnsDialog by rememberSaveable { mutableStateOf(false) }
     var showSplitTunnelAppsDialog by rememberSaveable { mutableStateOf(false) }
     var showMasqueAccountSheet by rememberSaveable { mutableStateOf(false) }
+    var showDnsRoutingRulesSheet by rememberSaveable { mutableStateOf(false) }
     var showDonationDialog by remember { mutableStateOf(false) }
     var showCfAuthDialog by remember { mutableStateOf(false) }
     var showOnboardingDialog by remember { mutableStateOf(false) }
@@ -338,8 +342,10 @@ fun SettingsScreen(
         SplitTunnelAppsDialog(
             vpnColors = systemVpnColors,
             selectedPackages = vpnSplitTunnelPackages,
-            onSave = { newSelection ->
+            isAllowlist = vpnSplitTunnelAllowlist,
+            onSave = { newSelection, newAllowlist ->
                 if (VpnEngineBridge.USE_MASQUE_PRIMARY) {
+                    masquePrefs.setSplitTunnelAllowlist(newAllowlist)
                     masquePrefs.setSplitTunnelPackages(newSelection)
                     if (newSelection.isNotEmpty() && !masquePrefs.isSplitTunnelEnabled()) {
                         masquePrefs.setSplitTunnelEnabled(true)
@@ -349,7 +355,11 @@ fun SettingsScreen(
                         MasqueVpnService.restart(context)
                     }
                 } else {
+                    app.prefsManager.setVpnSplitTunnelAllowlist(newAllowlist)
                     app.prefsManager.setVpnSplitTunnelPackages(newSelection)
+                    if (newSelection.isNotEmpty() && !app.prefsManager.isVpnSplitTunnelEnabled()) {
+                        app.prefsManager.setVpnSplitTunnelEnabled(true)
+                    }
                     showSplitTunnelAppsDialog = false
                     if (vpnState == VpnUiState.CONNECTED) {
                         MirrlyVpnService.restart(context)
@@ -516,10 +526,17 @@ fun SettingsScreen(
                         onOpenVpnDnsSelector = { showVpnDnsDialog = true },
                         onOpenSplitTunnelApps = { showSplitTunnelAppsDialog = true },
                         onOpenMasqueAccountSheet = { showMasqueAccountSheet = true },
+                        onOpenDnsRoutingRules = { showDnsRoutingRulesSheet = true },
                         expandedInfoKey = expandedInfoKey,
                         onToggleInfo = onToggleInlineInfo,
                         onDeepInfoClick = { infoKey = it },
-                        onRestartProxy = { restartProxyIfNeeded() }
+                        onRestartProxy = { restartProxyIfNeeded() },
+                        onOpenAutopilotTab = { selectedCategory = SettingsCategory.AUTOPILOT }
+                    )
+
+                    SettingsCategory.AUTOPILOT -> SettingsAutopilotTab(
+                        expandedInfoKey = expandedInfoKey,
+                        onToggleInfo = onToggleInlineInfo
                     )
 
                     SettingsCategory.APPEARANCE -> SettingsAppearanceTab(
@@ -644,6 +661,29 @@ fun SettingsScreen(
             MasqueAccountSheet(
                 vpnColors = systemVpnColors,
                 onDismiss = { showMasqueAccountSheet = false }
+            )
+        }
+
+        if (showDnsRoutingRulesSheet && VpnEngineBridge.USE_MASQUE_PRIMARY) {
+            val currentAppRules by masquePrefs.appDnsRulesFlow.collectAsState()
+            val currentDomainRules by masquePrefs.domainDnsRulesFlow.collectAsState()
+            val currentLegacyDomains by masquePrefs.customSmartDomainsFlow.collectAsState()
+            DnsRoutingRulesSheet(
+                vpnColors = systemVpnColors,
+                initialAppRules = currentAppRules,
+                initialDomainRules = currentDomainRules,
+                legacyCustomDomains = currentLegacyDomains,
+                onSave = { newAppRules, newDomainRules ->
+                    masquePrefs.setAppDnsRules(newAppRules)
+                    masquePrefs.setDomainDnsRules(newDomainRules)
+                    // Clear migrated legacy domains so removals stay deleted without stale re-injection
+                    currentLegacyDomains.forEach { masquePrefs.removeCustomSmartDomain(it) }
+                    showDnsRoutingRulesSheet = false
+                    if (MasqueVpnService.isRunning || vpnState == VpnUiState.CONNECTED) {
+                        MasqueVpnService.restart(context)
+                    }
+                },
+                onDismiss = { showDnsRoutingRulesSheet = false }
             )
         }
 

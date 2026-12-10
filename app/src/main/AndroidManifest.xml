@@ -9,6 +9,9 @@
     <uses-permission android:name="com.mirrly.tgproxy.permission.BRIDGE_CONTROL" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
@@ -92,6 +95,53 @@
         <package android:name="com.vivo.permissionmanager" />
         <package android:name="com.iqoo.secure" />
         <package android:name="com.letv.android.letvsafe" />
+        <!-- OEM telemetry / background analytics packages for Split Tunneling OEM Telemetry preset -->
+        <package android:name="com.miui.analytics" />
+        <package android:name="com.miui.daemon" />
+        <package android:name="com.xiaomi.joyose" />
+        <package android:name="com.huawei.bd" />
+        <package android:name="com.hihonor.bd" />
+        <package android:name="com.samsung.android.daagent" />
+        <package android:name="com.samsung.android.rubin.app" />
+        <package android:name="com.heytap.mcs" />
+        <package android:name="com.oplus.crashbox" />
+        <package android:name="com.facebook.system" />
+        <package android:name="com.facebook.appmanager" />
+        <package android:name="com.facebook.services" />
+        <!-- Curated game & service packages for Per-App Smart DNS routing on Android 11+ -->
+        <package android:name="com.supercell.brawlstars" />
+        <package android:name="com.supercell.clashroyale" />
+        <package android:name="com.supercell.clashofclans" />
+        <package android:name="com.supercell.squad" />
+        <package android:name="com.supercell.hayday" />
+        <package android:name="com.supercell.boombeach" />
+        <package android:name="com.roblox.client" />
+        <package android:name="com.mojang.minecraftpe" />
+        <package android:name="com.axlebolt.standoff2" />
+        <package android:name="com.tencent.ig" />
+        <package android:name="com.pubg.imobile" />
+        <package android:name="com.pubg.krmobile" />
+        <package android:name="com.miHoYo.GenshinImpact" />
+        <package android:name="com.HoYoverse.hkrpgoversea" />
+        <package android:name="com.HoYoverse.Nap" />
+        <package android:name="com.riotgames.league.wildrift" />
+        <package android:name="com.riotgames.league.teamfighttactics" />
+        <package android:name="com.epicgames.fortnite" />
+        <package android:name="com.epicgames.portal" />
+        <package android:name="com.ea.gp.fifamobile" />
+        <package android:name="com.activision.callofduty.shooter" />
+        <package android:name="com.valvesoftware.android.steam.community" />
+        <package android:name="com.microsoft.xboxone.smartglass" />
+        <package android:name="com.microsoft.xcloud" />
+        <package android:name="com.scee.psxandroid" />
+        <package android:name="com.discord" />
+        <package android:name="com.spotify.music" />
+        <package android:name="com.openai.chatgpt" />
+        <package android:name="com.google.android.apps.bard" />
+        <package android:name="com.anthropic.claude" />
+        <package android:name="com.zhiliaoapp.musically" />
+        <package android:name="com.ss.android.ugc.trill" />
+        <package android:name="com.instagram.android" />
     </queries>
 
     <application

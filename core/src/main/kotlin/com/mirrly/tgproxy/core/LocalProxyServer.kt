@@ -416,6 +416,15 @@ class LocalProxyServer(val config: ProxyConfig = ProxyConfig()) {
         NativeProxy.setSocks5SafeMediaHandshakeEnabled(config.isSocks5SafeMediaHandshakeEnabled)
         NativeProxy.setMediaCdnStripeEnabled(config.isMediaCdnStripeEnabled)
         NativeProxy.setDialThrottlingEnabled(config.isDialThrottlingEnabled)
+        NativeProxy.setTlsSplitOptions(
+            mode = config.tlsSplitMode,
+            delayMs = config.tlsSplitDelayMs,
+            recordFragment = config.tlsRecordFragmentEnabled
+        )
+        NativeProxy.setTcpMss(config.tcpMssBytes)
+        NativeProxy.setDohMode(config.dohMode)
+        NativeProxy.setZombiePoolMaxAgeSecs(config.zombiePoolMaxAgeSecs)
+        NativeProxy.setBatteryQoSLevel(qosEngine.currentThrottleLevel)
 
         if (isVpnServer) {
             // Для системного VPN режима использование Cloudflare воркеров категорически отключено
@@ -522,6 +531,15 @@ class LocalProxyServer(val config: ProxyConfig = ProxyConfig()) {
 
         if (isNativeRunning) {
             NativeProxy.setBatteryQoSLevel(qosEngine.currentThrottleLevel)
+            val latestProfile = synchronized(profileLock) { effectiveNetworkProfile }
+            try {
+                NativeProxy.setNetworkProfileJson(latestProfile.toJsonString())
+                if (latestProfile.validated && !latestProfile.suspended && latestProfile.transport != NetworkTransport.NONE) {
+                    NativeProxy.warmupWsPool()
+                }
+            } catch (t: Throwable) {
+                AppLogger.w("LocalProxyServer", "Failed to sync post-start network profile: ${t.message}")
+            }
         }
 
         speedJob = scope.launch {
@@ -1021,15 +1039,18 @@ class LocalProxyServer(val config: ProxyConfig = ProxyConfig()) {
         config.webSocketKeepAliveSeconds = webSocketKeepAliveSeconds.coerceIn(15, 120)
         HappyEyeballsEngine.setIpFamilyPreference(config.ipFamilyPreference)
         HappyEyeballsEngine.setAttemptDelayMs(config.happyEyeballsDelayMs)
-        effectiveNetworkProfile = effectiveNetworkProfile.copy(
-            happyEyeballsDelayMs = config.happyEyeballsDelayMs,
-            ipFamilyPreference = config.ipFamilyPreference.name,
-            webSocketKeepAliveSeconds = config.webSocketKeepAliveSeconds
-        ).normalized()
+        val snapshot = synchronized(profileLock) {
+            effectiveNetworkProfile = effectiveNetworkProfile.copy(
+                happyEyeballsDelayMs = config.happyEyeballsDelayMs,
+                ipFamilyPreference = config.ipFamilyPreference.name,
+                webSocketKeepAliveSeconds = config.webSocketKeepAliveSeconds
+            ).normalized()
+            effectiveNetworkProfile
+        }
         try {
             // This is deliberately valid before start(): native configuration
             // must be committed before the selected protocol opens its first socket.
-            NativeProxy.setNetworkProfileJson(effectiveNetworkProfile.toJsonString())
+            NativeProxy.setNetworkProfileJson(snapshot.toJsonString())
             NativeProxy.setSocketBufferSizes(config.bufferSizeBytes, config.bufferSizeBytes)
         } catch (t: Throwable) {
             AppLogger.w("LocalProxyServer", "Failed to apply expert network settings: ${t.message}")
@@ -1060,11 +1081,13 @@ class LocalProxyServer(val config: ProxyConfig = ProxyConfig()) {
         }
     }
 
+    private val profileLock = Any()
     private val screenStateFlow = MutableStateFlow(true)
 
     /**
      * Эффективный профиль сетевого окружения.
      */
+    @Volatile
     var effectiveNetworkProfile: NetworkProfile = NetworkProfile()
         private set(value) {
             field = value
@@ -1078,31 +1101,40 @@ class LocalProxyServer(val config: ProxyConfig = ProxyConfig()) {
         env: NetworkEnvironment = environment
     ) {
         val target = if (environment != NetworkEnvironment()) environment else env
-        effectiveNetworkProfile = effectiveNetworkProfile
-            .withEnvironment(target)
-            .withRuntime(screenOn, powerSaveMode)
+        val snapshot = synchronized(profileLock) {
+            effectiveNetworkProfile = effectiveNetworkProfile
+                .withEnvironment(target)
+                .withRuntime(screenOn, powerSaveMode)
+            effectiveNetworkProfile
+        }
         if (isNativeRunning) {
-            try { NativeProxy.setNetworkProfileJson(effectiveNetworkProfile.toJsonString()) }
+            try { NativeProxy.setNetworkProfileJson(snapshot.toJsonString()) }
             catch (t: Throwable) { AppLogger.w("LocalProxyServer", "Failed to update native network environment: ${t.message}") }
         }
     }
 
     fun updateTransportSli(sli: TransportSli) {
-        effectiveNetworkProfile = effectiveNetworkProfile.withTransportSli(sli)
+        val snapshot = synchronized(profileLock) {
+            effectiveNetworkProfile = effectiveNetworkProfile.withTransportSli(sli)
+            effectiveNetworkProfile
+        }
         if (isNativeRunning) {
-            try { NativeProxy.setNetworkProfileJson(effectiveNetworkProfile.toJsonString()) }
+            try { NativeProxy.setNetworkProfileJson(snapshot.toJsonString()) }
             catch (t: Throwable) { AppLogger.w("LocalProxyServer", "Failed to update native transport SLI: ${t.message}") }
         }
     }
 
     fun updateScreenPowerMode(screenOn: Boolean, powerSaveMode: Boolean) {
-        val wasScreenOff = !effectiveNetworkProfile.screenOn
-        effectiveNetworkProfile = effectiveNetworkProfile.withRuntime(screenOn, powerSaveMode)
+        val (wasScreenOff, snapshot) = synchronized(profileLock) {
+            val prevOff = !effectiveNetworkProfile.screenOn
+            effectiveNetworkProfile = effectiveNetworkProfile.withRuntime(screenOn, powerSaveMode)
+            prevOff to effectiveNetworkProfile
+        }
         pingEngine.isScreenOn = screenOn
         adaptiveHeartbeatEngine.isScreenOn = screenOn
         if (isNativeRunning) {
             try {
-                NativeProxy.setNetworkProfileJson(effectiveNetworkProfile.toJsonString())
+                NativeProxy.setNetworkProfileJson(snapshot.toJsonString())
             } catch (t: Throwable) {
                 AppLogger.w("LocalProxyServer", "Failed to update native network profile: ${t.message}")
             }
@@ -1118,10 +1150,13 @@ class LocalProxyServer(val config: ProxyConfig = ProxyConfig()) {
 
     fun nextGeneration(): Long {
         val gen = currentProfileGeneration.incrementAndGet()
-        effectiveNetworkProfile = effectiveNetworkProfile.withGeneration(gen)
+        val snapshot = synchronized(profileLock) {
+            effectiveNetworkProfile = effectiveNetworkProfile.withGeneration(gen)
+            effectiveNetworkProfile
+        }
         if (isNativeRunning) {
             try {
-                NativeProxy.setNetworkProfileJson(effectiveNetworkProfile.toJsonString())
+                NativeProxy.setNetworkProfileJson(snapshot.toJsonString())
             } catch (t: Throwable) {
                 AppLogger.w("LocalProxyServer", "Failed to update native network generation: ${t.message}")
             }

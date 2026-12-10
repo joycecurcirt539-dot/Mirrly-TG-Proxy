@@ -270,4 +270,129 @@ class WorkerDomainNormalizerTest {
         assertEquals("Singapore Node", WorkerDomainNormalizer.suggestWorkerName("singapore-node.workers.dev"))
         assertEquals("My Cloud", WorkerDomainNormalizer.suggestWorkerName("my_cloud.custom.com"))
     }
+
+    @Test
+    fun test24_RejectsAmneziaWgAndWireGuardConfigs() {
+        val awgConfig = """
+            [Interface]
+            PrivateKey = 6DbwZwictDwyMEOCQqWPuYIAKK8yIt8DbwHTk1q11lQ=
+            Address = 172.16.0.2
+            DNS = 179.254.166.171, 164.5.224.81, 153.80.200.170
+            MTU = 1280
+            S1 = 0
+            S2 = 0
+            Jc = 4
+            Jmin = 40
+            Jmax = 70
+            H1 = 1
+            H2 = 2
+            H3 = 3
+            H4 = 4
+            I1 = <b 0xc10000000114367096bb0fb3f58f3a3fb8aaacd>
+        """.trimIndent()
+
+        val res = WorkerDomainNormalizer.normalize(awgConfig)
+        assertEquals(DomainFormatStatus.INVALID, res.status)
+        assertFalse(res.isValid)
+        assertEquals("", res.cleanDomain)
+        assertEquals(ForeignConfigKind.WIREGUARD_AWG, WorkerDomainNormalizer.detectForeignConfigKind(awgConfig))
+        assertTrue(WorkerDomainNormalizer.containsWireGuardPrivateKey(awgConfig))
+
+        val legacyBrokenDomain = """
+            Interface]
+            PrivateKey = 6DbwZwictDwyMEOCQqWPuYIAKK8yIt8DbwHTk1q11lQ=
+            Address = 172.16.0.2
+            MTU = 1280
+        """.trimIndent()
+        val brokenRes = WorkerDomainNormalizer.normalize(legacyBrokenDomain)
+        assertEquals(DomainFormatStatus.INVALID, brokenRes.status)
+        assertFalse(brokenRes.isValid)
+        assertEquals("", brokenRes.cleanDomain)
+        assertEquals(ForeignConfigKind.WIREGUARD_AWG, WorkerDomainNormalizer.detectForeignConfigKind(legacyBrokenDomain))
+    }
+
+    @Test
+    fun test25_RejectsProxyUrisRawIpsAndMultilineGarbage() {
+        val vless = "vless://11111111-2222-3333-4444-555555555555@1.2.3.4:443?type=ws#node"
+        val vlessRes = WorkerDomainNormalizer.normalize(vless)
+        assertEquals(DomainFormatStatus.INVALID, vlessRes.status)
+        assertFalse(vlessRes.isValid)
+        assertEquals("", vlessRes.cleanDomain)
+        assertEquals(ForeignConfigKind.PROXY_URI, WorkerDomainNormalizer.detectForeignConfigKind(vless))
+
+        val ipRes = WorkerDomainNormalizer.normalize("172.16.0.2")
+        assertEquals(DomainFormatStatus.INVALID, ipRes.status)
+        assertFalse(ipRes.isValid)
+        assertEquals("", ipRes.cleanDomain)
+
+        val spacesRes = WorkerDomainNormalizer.normalize("Мой любимый воркер")
+        assertEquals(DomainFormatStatus.INVALID, spacesRes.status)
+        assertFalse(spacesRes.isValid)
+        assertEquals("", spacesRes.cleanDomain)
+    }
+
+    @Test
+    fun test26_RejectsWorkerJsScriptsJsonYamlAndFilenames() {
+        val workerJs = """
+            export default {
+                async fetch(request, env) {
+                    console.log(request.url);
+                    return new Response("ok");
+                }
+            }
+        """.trimIndent()
+        val jsRes = WorkerDomainNormalizer.normalize(workerJs)
+        assertEquals(DomainFormatStatus.INVALID, jsRes.status)
+        assertFalse(jsRes.isValid)
+        assertEquals("", jsRes.cleanDomain)
+        assertEquals(ForeignConfigKind.WORKER_SCRIPT, WorkerDomainNormalizer.detectForeignConfigKind(workerJs))
+
+        val singboxJson = """{"outbounds":[{"type":"vless","server":"example.com","tls":{"enabled":true}}]}"""
+        val jsonRes = WorkerDomainNormalizer.normalize(singboxJson)
+        assertEquals(DomainFormatStatus.INVALID, jsonRes.status)
+        assertFalse(jsonRes.isValid)
+        assertEquals("", jsonRes.cleanDomain)
+        assertEquals(ForeignConfigKind.STRUCTURED_CONFIG, WorkerDomainNormalizer.detectForeignConfigKind(singboxJson))
+
+        val clashYaml = "port: 7890\nmode: rule\nlog-level: info"
+        val yamlRes = WorkerDomainNormalizer.normalize(clashYaml)
+        assertEquals(DomainFormatStatus.INVALID, yamlRes.status)
+        assertFalse(yamlRes.isValid)
+        assertEquals(ForeignConfigKind.STRUCTURED_CONFIG, WorkerDomainNormalizer.detectForeignConfigKind(clashYaml))
+
+        for (fileLike in listOf("worker.js", "console.log", "config.json", "wrangler.toml", "wg.conf")) {
+            val res = WorkerDomainNormalizer.normalize(fileLike)
+            assertFalse(res.isValid, "Filename '$fileLike' must not pass as valid worker domain")
+            assertEquals(DomainFormatStatus.INVALID, res.status)
+        }
+    }
+
+    @Test
+    fun test27_IsStoredWorkerCorruptedCatchesProseCodeUrlsAndMultiline() {
+        assertFalse(
+            WorkerDomainNormalizer.isStoredWorkerCorrupted(
+                WorkerProfile(id = "1", name = "Fast Node", domain = "fast-node.user.workers.dev")
+            )
+        )
+        assertTrue(
+            WorkerDomainNormalizer.isStoredWorkerCorrupted(
+                WorkerProfile(id = "2", name = "Prose", domain = "Вставь my-proxy.workers.dev сюда")
+            )
+        )
+        assertTrue(
+            WorkerDomainNormalizer.isStoredWorkerCorrupted(
+                WorkerProfile(id = "3", name = "Bad\nName", domain = "fast-node.user.workers.dev")
+            )
+        )
+        assertTrue(
+            WorkerDomainNormalizer.isStoredWorkerCorrupted(
+                WorkerProfile(id = "4", name = "Script", domain = "console.log")
+            )
+        )
+        assertTrue(
+            WorkerDomainNormalizer.isStoredWorkerCorrupted(
+                WorkerProfile(id = "5", name = "RawUrl", domain = "https://fast-node.user.workers.dev/ws")
+            )
+        )
+    }
 }

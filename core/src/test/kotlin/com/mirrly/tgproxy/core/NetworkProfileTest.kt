@@ -49,7 +49,7 @@ class NetworkProfileTest {
         assertEquals(60, updated.webSocketKeepAliveSeconds)
 
         val active = updated.withRuntime(screenOn = true, powerSaveMode = false)
-        assertEquals(15, active.webSocketKeepAliveSeconds)
+        assertEquals(60, active.webSocketKeepAliveSeconds)
     }
 
     @Test

@@ -21,10 +21,12 @@ import com.mirrly.tgproxy.R
 import com.mirrly.tgproxy.core.AppLogger
 import com.mirrly.tgproxy.core.ConnectionQuality
 import com.mirrly.tgproxy.core.LocalProxyServer
+import com.mirrly.tgproxy.core.NetworkTransport
 import com.mirrly.tgproxy.core.ProxyDisplayLabels
 import com.mirrly.tgproxy.core.ProxyNotificationPolicy
 import com.mirrly.tgproxy.core.SpeedPreset
 import com.mirrly.tgproxy.core.StartFailureKind
+import com.mirrly.tgproxy.service.masque.MasqueVpnService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +49,7 @@ class ProxyForegroundService : Service() {
     private var wakeLockJob: Job? = null
     private var livenessWatchdogJob: Job? = null
     private var trafficPulseJob: Job? = null
+    private var thermalTelemetryJob: Job? = null
     private var consecutiveLivenessFailures = 0
     private var networkObserver: NetworkChangeObserver? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -197,6 +200,16 @@ class ProxyForegroundService : Service() {
                 }
             },
             onNetworkProfileChanged = { environment ->
+                if (environment.transport == NetworkTransport.VPN &&
+                    !environment.suspended &&
+                    !MirrlyVpnService.isRunning &&
+                    !MasqueVpnService.isRunning
+                ) {
+                    AppLogger.i(
+                        TAG,
+                        "Active external system VPN (TRANSPORT_VPN) detected; keeping SOCKS5/MTProto online over default route"
+                    )
+                }
                 MirrlyApplication.instance.proxyServer.updateNetworkEnvironment(
                     environment = environment,
                     screenOn = isScreenOn,
@@ -218,14 +231,25 @@ class ProxyForegroundService : Service() {
         statusText: String,
         speedText: String,
         statusIndicator: ProxyStatusIndicator
-    ) {
-        val notification = NotificationHelper.buildNotification(
-            context = this,
-            statusText = statusText,
-            speedText = speedText,
-            statusIndicator = statusIndicator
-        )
-        try {
+    ): Boolean {
+        return try {
+            val notification = try {
+                NotificationHelper.buildNotification(
+                    context = this,
+                    statusText = statusText,
+                    speedText = speedText,
+                    statusIndicator = statusIndicator
+                )
+            } catch (t: Throwable) {
+                AppLogger.w(TAG, "Fallback proxy notification due to build error: ${t.message}")
+                androidx.core.app.NotificationCompat.Builder(this, NotificationHelper.CHANNEL_ID)
+                    .setSmallIcon(statusIndicator.iconRes)
+                    .setContentTitle(statusText)
+                    .setContentText(speedText)
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .build()
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 startForeground(
                     NotificationHelper.NOTIFICATION_ID,
@@ -236,8 +260,10 @@ class ProxyForegroundService : Service() {
                 startForeground(NotificationHelper.NOTIFICATION_ID, notification)
             }
             isForegroundPromoted = true
-        } catch (e: Exception) {
-            AppLogger.e(TAG, "Failed to start ForegroundService: ${e.message}")
+            true
+        } catch (t: Throwable) {
+            AppLogger.e(TAG, "Failed to start ForegroundService: ${t.message}")
+            false
         }
     }
 
@@ -261,15 +287,23 @@ class ProxyForegroundService : Service() {
         val action = intent?.action
         val startedAsForeground = intent?.getBooleanExtra(EXTRA_STARTED_AS_FOREGROUND, false) == true
 
-        if (action != ACTION_STOP || startedAsForeground) {
+        val requiresForeground = action != ACTION_STOP || startedAsForeground
+        if (requiresForeground) {
             val protoLabel = if (app.config.isSocks5Mode) "SOCKS5" else "MTProto"
             val initialStatusText = getString(R.string.notif_title_template, protoLabel)
             val initialUplink = resolveProxyUplinkLabel()
-            promoteToForeground(
-                statusText = initialStatusText,
-                speedText = "$initialUplink • ${getString(R.string.status_optimizing_route)}",
-                statusIndicator = ProxyStatusIndicator.YELLOW
-            )
+            if (!promoteToForeground(
+                    statusText = initialStatusText,
+                    speedText = "$initialUplink • ${getString(R.string.status_optimizing_route)}",
+                    statusIndicator = ProxyStatusIndicator.YELLOW
+                )
+            ) {
+                AppLogger.e(TAG, "Failed to promote ProxyForegroundService to foreground for $action; stopping")
+                isStopping = true
+                app.prefsManager.setProxyActive(false)
+                stopSelf()
+                return START_NOT_STICKY
+            }
         }
 
         if (intent == null) {
@@ -613,7 +647,7 @@ class ProxyForegroundService : Service() {
     private fun startTrafficPulse() {
         trafficPulseJob?.cancel()
         val app = MirrlyApplication.instance
-        if (!app.config.isTrafficPulseEnabled) return
+        if (app.prefsManager.isAutoPilotEnabled() || !app.config.isTrafficPulseEnabled) return
 
         trafficPulseJob = serviceScope.launch {
             while (isActive) {
@@ -1050,6 +1084,19 @@ class ProxyForegroundService : Service() {
         }
 
         updateDeviceQoSState()
+        startThermalTelemetryLoop()
+    }
+
+    private fun startThermalTelemetryLoop() {
+        thermalTelemetryJob?.cancel()
+        thermalTelemetryJob = serviceScope.launch {
+            while (isActive && !isStopping) {
+                delay(if (isScreenOn) 15_000L else 45_000L)
+                if (!isStopping) {
+                    updateDeviceQoSState()
+                }
+            }
+        }
     }
 
     private fun updateDeviceQoSState(thermalStatusOverride: Int? = null) {
@@ -1065,13 +1112,24 @@ class ProxyForegroundService : Service() {
             }
 
             val (batteryPct, isCharging) = getBatteryInfo()
+            val (tempTenthsC, currentNowMa) = getBatteryThermalAndCurrentInfo(isCharging)
 
             app.proxyServer.qosEngine.updateState(
                 batteryPercent = batteryPct,
                 isCharging = isCharging,
                 isPowerSaveMode = isPowerSave,
-                thermalStatus = thermal
+                thermalStatus = thermal,
+                tempTenthsC = tempTenthsC,
+                currentNowMa = currentNowMa
             )
+            com.mirrly.tgproxy.core.NativeProxy.setDevicePowerTelemetry(
+                thermalStatus = thermal,
+                tempTenthsC = tempTenthsC,
+                currentMa = currentNowMa,
+                heatRateTenthsPerMin = app.proxyServer.qosEngine.lastHeatRateTenthsPerMin,
+                isCharging = isCharging
+            )
+            com.mirrly.tgproxy.core.NativeProxy.setBatteryQoSLevel(app.proxyServer.qosEngine.currentThrottleLevel)
             app.proxyServer.updateScreenPowerMode(
                 screenOn = isScreenOn,
                 powerSaveMode = isPowerSave
@@ -1107,7 +1165,7 @@ class ProxyForegroundService : Service() {
         }
 
         val isLowBattery = batteryPct in 1..config.batteryGuardThreshold
-        val isPowerSaveTrigger = config.batteryGuardStopOnPowerSave && isPowerSave
+        val isPowerSaveTrigger = false
 
         if (!isLowBattery && !isPowerSaveTrigger) {
             if (isBatteryGuardCountdownActive) {
@@ -1235,6 +1293,30 @@ class ProxyForegroundService : Service() {
         }
     }
 
+    private fun getBatteryThermalAndCurrentInfo(isCharging: Boolean): Pair<Int, Int> {
+        return try {
+            val bIntent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val tempTenthsC = (bIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0).coerceAtLeast(0)
+            var currentMa = 0
+            val bm = getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+            if (bm != null) {
+                val rawNow = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+                val mag = if (rawNow != Int.MIN_VALUE && rawNow != Int.MAX_VALUE && rawNow != 0) {
+                    val abs = kotlin.math.abs(rawNow)
+                    if (abs > 10_000) abs / 1000 else abs
+                } else {
+                    0
+                }
+                if (!isCharging && mag in 1..15_000) {
+                    currentMa = mag
+                }
+            }
+            Pair(tempTenthsC, currentMa)
+        } catch (_: Exception) {
+            Pair(0, 0)
+        }
+    }
+
     private fun stopProxyWithReason(reason: String) {
         serviceScope.launch(Dispatchers.Main) {
             try {
@@ -1276,6 +1358,8 @@ class ProxyForegroundService : Service() {
         wakeLockJob = null
         stopLivenessWatchdog()
         stopTrafficPulse()
+        thermalTelemetryJob?.cancel()
+        thermalTelemetryJob = null
         batteryGuardCountdownJob?.cancel()
         batteryGuardCountdownJob = null
         releaseWakeLock()

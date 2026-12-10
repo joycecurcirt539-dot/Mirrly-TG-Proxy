@@ -18,6 +18,7 @@
 
 package com.mirrly.tgproxy.service.cloudflare
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -56,5 +57,16 @@ class CloudflareNetworkClientTest {
         assertFalse("192.168.1.1 is not loopback", CloudflareNetworkClient.isLoopbackAddress(InetAddress.getByName("192.168.1.1")))
         assertFalse("8.8.8.8 is not loopback", CloudflareNetworkClient.isLoopbackAddress(InetAddress.getByName("8.8.8.8")))
         assertFalse("1.1.1.1 is not loopback", CloudflareNetworkClient.isLoopbackAddress(InetAddress.getByName("1.1.1.1")))
+    }
+
+    @Test
+    fun testPrioritizeIpv4First_placesIpv4BeforeIpv6() {
+        val v6 = InetAddress.getByName("2606:4700::1")
+        val v4 = InetAddress.getByName("104.16.132.229")
+        val v6Second = InetAddress.getByName("2606:4700::2")
+        val v4Second = InetAddress.getByName("104.16.133.229")
+
+        val ordered = CloudflareNetworkClient.prioritizeIpv4First(listOf(v6, v4, v6Second, v4Second))
+        assertEquals(listOf(v4, v4Second, v6, v6Second), ordered)
     }
 }

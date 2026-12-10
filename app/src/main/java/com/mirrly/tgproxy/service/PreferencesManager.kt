@@ -66,11 +66,59 @@ class PreferencesManager(private val context: Context) {
     private val secretPrefs: SharedPreferences = context.getSharedPreferences("mirrly_secrets_prefs", Context.MODE_PRIVATE)
 
     init {
+        val hadPriorInstallation = prefs.all.isNotEmpty() || secretPrefs.all.isNotEmpty()
         if (!prefs.getBoolean(KEY_VPN_MODE_STALE_CLEARED_V1, false)) {
             prefs.edit()
                 .putBoolean("vpn_mode_enabled", false)
                 .putBoolean(KEY_VPN_MODE_STALE_CLEARED_V1, true)
                 .apply()
+        }
+        val existingNoticeState = prefs.getString(KEY_NETWORK_DEFAULTS_NOTICE_STATE_V1, "") ?: ""
+        val v3Migrated = prefs.getBoolean(KEY_NETWORK_MEDIA_DEFAULTS_MIGRATED_V3, false)
+        val hasBackup = !prefs.getString(KEY_NETWORK_DEFAULTS_BACKUP_V1, null).isNullOrBlank()
+        val preResetSnapshot = NetworkDefaultsSnapshot(
+            tlsRecordPaddingEnabled = prefs.getBoolean(KEY_TLS_RECORD_PADDING_ENABLED, true),
+            flowsealPerDcEnabled = prefs.getBoolean(KEY_FLOWSEAL_PER_DC_ENABLED, false),
+            webSocketKeepAliveSeconds = prefs.getInt("socket_keep_alive_seconds", 60).coerceIn(15, 120),
+            ipFamilyPreferenceName = prefs.getString("ip_family_preference", com.mirrly.tgproxy.core.IpFamilyPreference.IPV4_ONLY.name)
+                ?: com.mirrly.tgproxy.core.IpFamilyPreference.IPV4_ONLY.name,
+            adaptiveQoSEnabled = prefs.getBoolean("is_adaptive_qos_enabled", false),
+            dialThrottlingEnabled = prefs.getBoolean("dial_throttling_enabled", false),
+            forceMobileModeEnabled = prefs.getBoolean("force_mobile_mode_enabled", false),
+            tlsSplitAllDomainsEnabled = prefs.getBoolean(KEY_TLS_SPLIT_ALL_DOMAINS_ENABLED, false),
+            wsHttpFallbackEnabled = prefs.getBoolean(KEY_WS_HTTP_FALLBACK_ENABLED, false),
+            socks5SafeMediaHandshakeEnabled = prefs.getBoolean(KEY_SOCKS5_SAFE_MEDIA_HANDSHAKE_ENABLED, false),
+            mediaCdnStripeEnabled = prefs.getBoolean(KEY_MEDIA_CDN_STRIPE_ENABLED, false)
+        )
+        val eval = NetworkDefaultsNoticePolicy.evaluateStartup(
+            hadPriorInstallation = hadPriorInstallation,
+            existingNoticeState = existingNoticeState,
+            v3AlreadyMigrated = v3Migrated,
+            hasExistingBackup = hasBackup,
+            preResetSnapshot = preResetSnapshot
+        )
+        prefs.edit().apply {
+            eval.saveBackupSnapshot?.let { putString(KEY_NETWORK_DEFAULTS_BACKUP_V1, it.serialize()) }
+            if (eval.applyOptimalDefaults) {
+                val optimal = NetworkDefaultsSnapshot.optimalDefaults()
+                putBoolean(KEY_TLS_RECORD_PADDING_ENABLED, optimal.tlsRecordPaddingEnabled)
+                putBoolean(KEY_FLOWSEAL_PER_DC_ENABLED, optimal.flowsealPerDcEnabled)
+                putInt("socket_keep_alive_seconds", optimal.webSocketKeepAliveSeconds)
+                putString("ip_family_preference", optimal.ipFamilyPreferenceName)
+                putBoolean("is_adaptive_qos_enabled", optimal.adaptiveQoSEnabled)
+                putBoolean("dial_throttling_enabled", optimal.dialThrottlingEnabled)
+                putBoolean("force_mobile_mode_enabled", optimal.forceMobileModeEnabled)
+                putBoolean(KEY_TLS_SPLIT_ALL_DOMAINS_ENABLED, optimal.tlsSplitAllDomainsEnabled)
+                putBoolean(KEY_WS_HTTP_FALLBACK_ENABLED, optimal.wsHttpFallbackEnabled)
+                putBoolean(KEY_SOCKS5_SAFE_MEDIA_HANDSHAKE_ENABLED, optimal.socks5SafeMediaHandshakeEnabled)
+                putBoolean(KEY_MEDIA_CDN_STRIPE_ENABLED, optimal.mediaCdnStripeEnabled)
+                putBoolean("qos_default_disabled_migrated_v2", true)
+                putBoolean(KEY_NETWORK_MEDIA_DEFAULTS_MIGRATED_V3, true)
+            }
+            if (eval.nextNoticeState != existingNoticeState && eval.nextNoticeState.isNotEmpty()) {
+                putString(KEY_NETWORK_DEFAULTS_NOTICE_STATE_V1, eval.nextNoticeState)
+            }
+            commit()
         }
     }
 
@@ -397,6 +445,12 @@ class PreferencesManager(private val context: Context) {
     )
     val homeRingsEnabledFlow: StateFlow<Boolean> = _homeRingsEnabledFlow.asStateFlow()
 
+    /** Celebration "ron" button & confetti/mascot animation visibility on the home screen (disabled by default). */
+    private val _ronButtonEnabledFlow = MutableStateFlow(
+        prefs.getBoolean(KEY_RON_BUTTON_ENABLED, false)
+    )
+    val ronButtonEnabledFlow: StateFlow<Boolean> = _ronButtonEnabledFlow.asStateFlow()
+
     /** Liquid Glass hardware lens refraction & chromatic dispersion effects for community cards. */
     private val _liquidGlassEnabledFlow = MutableStateFlow(
         prefs.getBoolean(KEY_LIQUID_GLASS_ENABLED, true)
@@ -440,6 +494,19 @@ class PreferencesManager(private val context: Context) {
     /** Auto-saved custom preset waiting for the one-time black-default migration notice, or null. */
     private val _pendingMigratedWallpaperPresetFlow = MutableStateFlow<WallpaperPreset?>(null)
     val pendingMigratedWallpaperPresetFlow: StateFlow<WallpaperPreset?> = _pendingMigratedWallpaperPresetFlow.asStateFlow()
+
+    /** Corrupted worker entries (e.g. pasted WireGuard configs) queued for one-time recovery sheet. */
+    private val _pendingCorruptedWorkersFlow = MutableStateFlow<List<WorkerProfile>>(emptyList())
+    val pendingCorruptedWorkersFlow: StateFlow<List<WorkerProfile>> = _pendingCorruptedWorkersFlow.asStateFlow()
+
+    private val _autoPilotEnabledFlow = MutableStateFlow(isAutoPilotEnabled())
+    val autoPilotEnabledFlow: StateFlow<Boolean> = _autoPilotEnabledFlow.asStateFlow()
+
+    /** True while the one-time network/media defaults migration notice awaits user choice. */
+    private val _pendingNetworkDefaultsNoticeFlow = MutableStateFlow(
+        prefs.getString(KEY_NETWORK_DEFAULTS_NOTICE_STATE_V1, "") == NetworkDefaultsNoticePolicy.STATE_PENDING
+    )
+    val pendingNetworkDefaultsNoticeFlow: StateFlow<Boolean> = _pendingNetworkDefaultsNoticeFlow.asStateFlow()
 
     // ── Theme Accent & Customization Flows ──
     private val _themeAccentModeFlow = MutableStateFlow(getThemeAccentMode())
@@ -597,6 +664,9 @@ class PreferencesManager(private val context: Context) {
         if (key == KEY_HOME_RINGS_ENABLED) {
             _homeRingsEnabledFlow.value = sharedPreferences.getBoolean(key, true)
         }
+        if (key == KEY_RON_BUTTON_ENABLED) {
+            _ronButtonEnabledFlow.value = sharedPreferences.getBoolean(key, false)
+        }
         if (key == KEY_LIQUID_GLASS_ENABLED) {
             _liquidGlassEnabledFlow.value = sharedPreferences.getBoolean(key, true)
         }
@@ -619,37 +689,34 @@ class PreferencesManager(private val context: Context) {
             _isWsRandomizationEnabledFlow.value = sharedPreferences.getBoolean(key, true)
         }
         if (key == KEY_TLS_ENABLED) {
-            _isTlsEnabledFlow.value = sharedPreferences.getBoolean(
-                key,
-                com.mirrly.tgproxy.util.LocaleHelper.isPersianLanguage(getAppLanguage())
-            )
+            _isTlsEnabledFlow.value = sharedPreferences.getBoolean(key, false)
         }
         if (key == KEY_VPN_TLS_ENABLED) {
-            _vpnTlsEnabledFlow.value = sharedPreferences.getBoolean(key, true)
+            _vpnTlsEnabledFlow.value = sharedPreferences.getBoolean(key, false)
         }
         if (key == KEY_TLS_RECORD_PADDING_ENABLED) {
-            _isTlsRecordPaddingEnabledFlow.value = sharedPreferences.getBoolean(key, true)
+            _isTlsRecordPaddingEnabledFlow.value = sharedPreferences.getBoolean(key, false)
         }
         if (key == KEY_TLS_CLIENT_HELLO_SPLIT_ENABLED) {
             _isTlsClientHelloSplitEnabledFlow.value = sharedPreferences.getBoolean(key, true)
         }
         if (key == KEY_FLOWSEAL_PER_DC_ENABLED) {
-            _isFlowsealPerDcEnabledFlow.value = sharedPreferences.getBoolean(key, false)
+            _isFlowsealPerDcEnabledFlow.value = sharedPreferences.getBoolean(key, true)
         }
         if (key == KEY_TLS_SPLIT_ALL_DOMAINS_ENABLED) {
-            _isTlsSplitAllDomainsEnabledFlow.value = sharedPreferences.getBoolean(key, false)
+            _isTlsSplitAllDomainsEnabledFlow.value = sharedPreferences.getBoolean(key, true)
         }
         if (key == KEY_WS_HTTP_FALLBACK_ENABLED) {
-            _isWsHttpFallbackEnabledFlow.value = sharedPreferences.getBoolean(key, false)
+            _isWsHttpFallbackEnabledFlow.value = sharedPreferences.getBoolean(key, true)
         }
         if (key == KEY_MEDIA_GATEWAY_MODE) {
             _mediaGatewayModeFlow.value = sharedPreferences.getInt(key, 0).let { if (it in 0..2) it else 0 }
         }
         if (key == KEY_SOCKS5_SAFE_MEDIA_HANDSHAKE_ENABLED) {
-            _isSocks5SafeMediaHandshakeEnabledFlow.value = sharedPreferences.getBoolean(key, false)
+            _isSocks5SafeMediaHandshakeEnabledFlow.value = sharedPreferences.getBoolean(key, true)
         }
         if (key == KEY_MEDIA_CDN_STRIPE_ENABLED) {
-            _isMediaCdnStripeEnabledFlow.value = sharedPreferences.getBoolean(key, false)
+            _isMediaCdnStripeEnabledFlow.value = sharedPreferences.getBoolean(key, true)
         }
         if (key == KEY_SOCKS5_UPLINK_MODE) {
             val mode = sharedPreferences.getInt(key, 1)
@@ -734,10 +801,10 @@ class PreferencesManager(private val context: Context) {
             _vpnAutoSelectDisabledServersFlow.value = getVpnAutoSelectDisabledServers()
         }
         if (key == "force_mobile_mode_enabled") {
-            _forceMobileModeFlow.value = sharedPreferences.getBoolean(key, false)
+            _forceMobileModeFlow.value = sharedPreferences.getBoolean(key, true)
         }
         if (key == "dial_throttling_enabled") {
-            _dialThrottlingFlow.value = sharedPreferences.getBoolean(key, false)
+            _dialThrottlingFlow.value = sharedPreferences.getBoolean(key, true)
         }
         if (key?.startsWith("logs_") == true) {
             _isLogsEnabledFlow.value = sharedPreferences.getBoolean("logs_enabled", true)
@@ -760,6 +827,7 @@ class PreferencesManager(private val context: Context) {
         _customBackgroundUserPresetsFlow.value = getUserPresets()
         ensureDefaultWallpaperInitialized()
         _pendingMigratedWallpaperPresetFlow.value = resolvePendingMigratedWallpaperPreset()
+        _pendingCorruptedWorkersFlow.value = resolvePendingCorruptedWorkers()
     }
 
     fun loadConfig(): ProxyConfig {
@@ -810,14 +878,31 @@ class PreferencesManager(private val context: Context) {
         }
         val autostart = prefs.getBoolean("autostart_on_boot", defaults.autostartOnBoot)
         val vpnAutostart = prefs.getBoolean(KEY_VPN_AUTOSTART_ON_BOOT, defaults.vpnAutostartOnBoot)
-        val speedPresetName = com.mirrly.tgproxy.core.SpeedPreset.AUTO.name
+        val rawSpeedPreset = prefs.getString("speed_preset", defaults.speedPresetName) ?: defaults.speedPresetName
+        val speedPresetName = runCatching { com.mirrly.tgproxy.core.SpeedPreset.valueOf(rawSpeedPreset).name }
+            .getOrDefault(defaults.speedPresetName)
         val savedTcpNoDelayMode = prefs.getString("tcp_nodelay_mode", null)
-        val nagleEnabled = when (savedTcpNoDelayMode?.uppercase()) {
+        val hasTcpNoDelayOverride = prefs.getBoolean(KEY_TCP_NODELAY_USER_OVERRIDE, false)
+        val tcpNoDelayV2Migrated = prefs.getBoolean(KEY_TCP_NODELAY_DEFAULT_MIGRATED_V2, false)
+        val rawNagleEnabled = when (savedTcpNoDelayMode?.uppercase()) {
             "DISABLED", "ON" -> false
-            else -> true
+            "ENABLED", "OFF" -> true
+            else -> false
+        }
+        val nagleEnabled = if (!tcpNoDelayV2Migrated && !hasTcpNoDelayOverride) {
+            false
+        } else {
+            rawNagleEnabled
         }
         val tcpNoDelay = !nagleEnabled
         val tcpNoDelayModeName = if (nagleEnabled) com.mirrly.tgproxy.core.NagleMode.ENABLED.name else com.mirrly.tgproxy.core.NagleMode.DISABLED.name
+        if (!tcpNoDelayV2Migrated) {
+            prefs.edit()
+                .putString("tcp_nodelay_mode", tcpNoDelayModeName)
+                .putBoolean("tcp_nodelay", tcpNoDelay)
+                .putBoolean(KEY_TCP_NODELAY_DEFAULT_MIGRATED_V2, true)
+                .apply()
+        }
         val savedBufferSizeBytes = prefs.getInt("buffer_size_bytes", defaults.bufferSizeBytes)
         val bufferMigrationDone = prefs.getBoolean("socket_buffer_autotune_migrated_v4", false)
         val bufferSizeBytes = if (!bufferMigrationDone) {
@@ -885,19 +970,26 @@ class PreferencesManager(private val context: Context) {
             storedTlsValue = prefs.getBoolean(KEY_TLS_ENABLED, false),
             v1MigrationDone = prefs.getBoolean("tls_default_disabled_migrated_v1", false),
             faMigrationDone = prefs.getBoolean(KEY_TLS_FA_DEFAULT_MIGRATED, false),
-            hasUserOverride = prefs.getBoolean(KEY_TLS_USER_OVERRIDE, false)
+            hasUserOverride = prefs.getBoolean(KEY_TLS_USER_OVERRIDE, false),
+            v2AllTlsMigrationDone = prefs.getBoolean(KEY_TLS_ALL_ENABLED_MIGRATED_V2, false),
+            v3AllDisabledMigrationDone = prefs.getBoolean(KEY_TLS_ALL_DISABLED_MIGRATED_V3, false)
         )
         val isTlsEnabled = tlsStartupState.isTlsEnabled
         if (tlsStartupState.shouldPersistTls ||
+            tlsStartupState.clearUserOverride ||
             tlsStartupState.markUserOverride ||
             tlsStartupState.markV1Migrated ||
-            tlsStartupState.markFaDefaultMigrated
+            tlsStartupState.markFaDefaultMigrated ||
+            tlsStartupState.markV2AllTlsMigrated ||
+            tlsStartupState.markV3AllDisabledMigrated
         ) {
             prefs.edit().apply {
                 if (tlsStartupState.shouldPersistTls) {
                     putBoolean(KEY_TLS_ENABLED, isTlsEnabled)
                 }
-                if (tlsStartupState.markUserOverride) {
+                if (tlsStartupState.clearUserOverride) {
+                    remove(KEY_TLS_USER_OVERRIDE)
+                } else if (tlsStartupState.markUserOverride) {
                     putBoolean(KEY_TLS_USER_OVERRIDE, true)
                 }
                 if (tlsStartupState.markV1Migrated) {
@@ -906,9 +998,19 @@ class PreferencesManager(private val context: Context) {
                 if (tlsStartupState.markFaDefaultMigrated) {
                     putBoolean(KEY_TLS_FA_DEFAULT_MIGRATED, true)
                 }
+                if (tlsStartupState.markV2AllTlsMigrated) {
+                    putBoolean(KEY_TLS_ALL_ENABLED_MIGRATED_V2, true)
+                }
+                if (tlsStartupState.markV3AllDisabledMigrated) {
+                    putBoolean(KEY_VPN_TLS_ENABLED, false)
+                    putBoolean(KEY_TLS_ALL_DISABLED_MIGRATED_V3, true)
+                }
                 apply()
             }
             _isTlsEnabledFlow.value = isTlsEnabled
+            if (tlsStartupState.markV3AllDisabledMigrated) {
+                _vpnTlsEnabledFlow.value = false
+            }
         }
         val isTlsRecordPaddingEnabled = prefs.getBoolean(KEY_TLS_RECORD_PADDING_ENABLED, defaults.isTlsRecordPaddingEnabled)
         val isTlsClientHelloSplitEnabled = prefs.getBoolean(KEY_TLS_CLIENT_HELLO_SPLIT_ENABLED, defaults.isTlsClientHelloSplitEnabled)
@@ -930,15 +1032,17 @@ class PreferencesManager(private val context: Context) {
         } else {
             prefs.getBoolean("battery_guard_stop_on_powersave", defaults.batteryGuardStopOnPowerSave)
         }
-        val isAdaptiveQoSEnabled = if (!qosMigrationDone) {
-            false
-        } else {
-            prefs.getBoolean("is_adaptive_qos_enabled", defaults.isAdaptiveQoSEnabled)
-        }
+        val isAdaptiveQoSEnabled = prefs.getBoolean("is_adaptive_qos_enabled", defaults.isAdaptiveQoSEnabled)
         val isDialThrottlingEnabled = prefs.getBoolean("dial_throttling_enabled", defaults.isDialThrottlingEnabled)
         val isAlarmClockWatchdogEnabled = prefs.getBoolean("is_alarm_clock_watchdog_enabled", defaults.isAlarmClockWatchdogEnabled)
         val isCpuAntiFreezeEnabled = prefs.getBoolean("is_cpu_anti_freeze_enabled", defaults.isCpuAntiFreezeEnabled)
         val isTrafficPulseEnabled = prefs.getBoolean("is_traffic_pulse_enabled", defaults.isTrafficPulseEnabled)
+        val tlsSplitMode = prefs.getString("tls_split_mode", defaults.tlsSplitMode) ?: defaults.tlsSplitMode
+        val tlsSplitDelayMs = prefs.getInt("tls_split_delay_ms", defaults.tlsSplitDelayMs)
+        val tlsRecordFragmentEnabled = prefs.getBoolean("tls_record_fragment_enabled", defaults.tlsRecordFragmentEnabled)
+        val tcpMssBytes = prefs.getInt("tcp_mss_bytes", defaults.tcpMssBytes)
+        val dohMode = prefs.getString("doh_mode", defaults.dohMode) ?: defaults.dohMode
+        val zombiePoolMaxAgeSecs = prefs.getInt("zombie_pool_max_age_secs", defaults.zombiePoolMaxAgeSecs).coerceIn(15, 600)
         if (!qosMigrationDone) {
             prefs.edit()
                 .putBoolean("is_battery_guard_enabled", isBatteryGuardEnabled)
@@ -1051,7 +1155,13 @@ class PreferencesManager(private val context: Context) {
             awgCustomIni = awgCustomIni,
             vpnDnsModeName = vpnDnsModeName,
             vpnCustomDnsIps = vpnCustomDnsIps,
-            isVpnTlsEnabled = isVpnTlsEnabled
+            isVpnTlsEnabled = isVpnTlsEnabled,
+            tlsSplitMode = tlsSplitMode,
+            tlsSplitDelayMs = tlsSplitDelayMs,
+            tlsRecordFragmentEnabled = tlsRecordFragmentEnabled,
+            tcpMssBytes = tcpMssBytes,
+            dohMode = dohMode,
+            zombiePoolMaxAgeSecs = zombiePoolMaxAgeSecs
         )
     }
 
@@ -1133,6 +1243,12 @@ class PreferencesManager(private val context: Context) {
             .putBoolean("is_alarm_clock_watchdog_enabled", config.isAlarmClockWatchdogEnabled)
             .putBoolean("is_cpu_anti_freeze_enabled", config.isCpuAntiFreezeEnabled)
             .putBoolean("is_traffic_pulse_enabled", config.isTrafficPulseEnabled)
+            .putString("tls_split_mode", config.tlsSplitMode)
+            .putInt("tls_split_delay_ms", config.tlsSplitDelayMs)
+            .putBoolean("tls_record_fragment_enabled", config.tlsRecordFragmentEnabled)
+            .putInt("tcp_mss_bytes", config.tcpMssBytes)
+            .putString("doh_mode", config.dohMode)
+            .putInt("zombie_pool_max_age_secs", config.zombiePoolMaxAgeSecs)
             .putString("proxy_mode", config.proxyModeName)
             .putString("uplink_mode", config.uplinkModeName)
             .putString("warp_account_id", config.warpAccountId)
@@ -1654,6 +1770,13 @@ class PreferencesManager(private val context: Context) {
     fun setHomeRingsEnabled(enabled: Boolean) {
         _homeRingsEnabledFlow.value = enabled
         prefs.edit().putBoolean(KEY_HOME_RINGS_ENABLED, enabled).apply()
+    }
+
+    fun isRonButtonEnabled(): Boolean = _ronButtonEnabledFlow.value
+
+    fun setRonButtonEnabled(enabled: Boolean) {
+        _ronButtonEnabledFlow.value = enabled
+        prefs.edit().putBoolean(KEY_RON_BUTTON_ENABLED, enabled).apply()
     }
 
     fun isLiquidGlassEnabled(): Boolean = _liquidGlassEnabledFlow.value
@@ -2380,6 +2503,10 @@ class PreferencesManager(private val context: Context) {
         const val KEY_VPN_TLS_ENABLED = "vpn_tls_enabled"
         private const val KEY_TLS_USER_OVERRIDE = "tls_user_override"
         private const val KEY_TLS_FA_DEFAULT_MIGRATED = "tls_fa_default_enabled_migrated_v1"
+        private const val KEY_TLS_ALL_ENABLED_MIGRATED_V2 = "tls_all_enabled_migrated_v2"
+        private const val KEY_TLS_ALL_DISABLED_MIGRATED_V3 = "tls_all_disabled_migrated_v3"
+        private const val KEY_TCP_NODELAY_USER_OVERRIDE = "tcp_nodelay_user_override"
+        private const val KEY_TCP_NODELAY_DEFAULT_MIGRATED_V2 = "tcp_nodelay_default_disabled_nagle_migrated_v2"
         const val KEY_ECH_ENABLED = "ech_enabled"
         const val KEY_WS_RANDOMIZATION_ENABLED = "ws_randomization_enabled"
         const val KEY_TLS_RECORD_PADDING_ENABLED = "tls_record_padding_enabled"
@@ -2397,6 +2524,12 @@ class PreferencesManager(private val context: Context) {
         const val KEY_SOCKS5_UPLINK_MODE = "socks5_uplink_mode"
         const val KEY_VPN_AUTOSTART_ON_BOOT = "vpn_autostart_on_boot"
         private const val KEY_VPN_MODE_STALE_CLEARED_V1 = "vpn_mode_stale_cleared_v1"
+        private const val KEY_NETWORK_MEDIA_DEFAULTS_MIGRATED_V3 = "network_media_defaults_migrated_v4"
+        private const val KEY_NETWORK_DEFAULTS_NOTICE_STATE_V1 = "network_defaults_notice_state_v2"
+        private const val KEY_NETWORK_DEFAULTS_BACKUP_V1 = "network_defaults_backup_v2"
+        private const val KEY_NETWORK_DEFAULTS_USER_DECLINED_V1 = "network_defaults_user_declined_v1"
+        private const val KEY_AUTO_PILOT_ENABLED_V1 = "auto_pilot_enabled_v1"
+        private const val KEY_AUTO_PILOT_LOCATION_ASKED_V1 = "auto_pilot_location_asked_v1"
         private const val KEY_SOCKS5_UPLINK_FLOWSEAL_MIGRATED_V2 = "socks5_uplink_default_flowseal_migrated_v2"
         private const val KEY_SOCKET_BUFFER_AUTOTUNE_MIGRATED = "socket_buffer_autotune_migrated_v1"
 
@@ -2422,6 +2555,7 @@ class PreferencesManager(private val context: Context) {
         const val KEY_WALLPAPER_USER_PRESETS = "custom_wallpaper_user_presets"
         private const val KEY_WALLPAPER_BLACK_DEFAULT_MIGRATION = "wallpaper_black_default_migration_v5"
         private const val KEY_PENDING_CUSTOM_WALLPAPER_NOTICE_PRESET_ID = "wallpaper_pending_migration_notice_preset_id"
+        private const val KEY_DISMISSED_CORRUPTED_WORKER_IDS = "dismissed_corrupted_worker_ids"
         private const val KEY_WALLPAPER_ENABLED = "custom_wallpaper_enabled"
         private const val KEY_WALLPAPER_REVISION = "custom_wallpaper_revision"
         private const val KEY_WALLPAPER_TYPE = "custom_wallpaper_type"
@@ -2444,6 +2578,8 @@ class PreferencesManager(private val context: Context) {
         const val WALLPAPER_PARALLAX_DEPTH_MAX = 2.50f
         const val WALLPAPER_PARALLAX_DEPTH_DEFAULT = 1.00f
         const val KEY_HOME_RINGS_ENABLED = "home_rings_enabled"
+        const val KEY_RON_BUTTON_ENABLED = "ron_button_enabled"
+        const val RON_BUTTON_ENABLED_DEFAULT = false
         const val KEY_LIQUID_GLASS_ENABLED = "liquid_glass_enabled"
 
         // Card Corner Geometry Keys
@@ -2558,7 +2694,10 @@ class PreferencesManager(private val context: Context) {
             val shouldPersistTls: Boolean,
             val markUserOverride: Boolean,
             val markV1Migrated: Boolean,
-            val markFaDefaultMigrated: Boolean
+            val markFaDefaultMigrated: Boolean,
+            val markV2AllTlsMigrated: Boolean = false,
+            val markV3AllDisabledMigrated: Boolean = false,
+            val clearUserOverride: Boolean = false
         )
 
         internal data class TlsLanguageTransition(
@@ -2568,8 +2707,8 @@ class PreferencesManager(private val context: Context) {
         )
 
         /**
-         * Resolves initial `isTlsEnabled` across fresh installs, legacy migrations, and explicit user overrides.
-         * Persian (`fa`) defaults to TLS 1.2/1.3 enabled; other languages default to disabled.
+         * Resolves initial `isTlsEnabled` and applies a one-time forced transition to plaintext WS (:80)
+         * across all existing users (including prior manual TLS overrides) to prevent TLS handshake blocks.
          */
         internal fun resolveTlsStartupState(
             langCode: String,
@@ -2578,53 +2717,37 @@ class PreferencesManager(private val context: Context) {
             storedTlsValue: Boolean,
             v1MigrationDone: Boolean,
             faMigrationDone: Boolean,
-            hasUserOverride: Boolean
+            hasUserOverride: Boolean,
+            v2AllTlsMigrationDone: Boolean = false,
+            v3AllDisabledMigrationDone: Boolean = false
         ): TlsStartupState {
-            val defaultForLang = com.mirrly.tgproxy.util.LocaleHelper.isPersianLanguage(
-                langCode = langCode,
-                systemLanguage = systemLanguage
-            )
-            if (!v1MigrationDone) {
+            if (!v3AllDisabledMigrationDone) {
                 return TlsStartupState(
-                    isTlsEnabled = defaultForLang,
-                    shouldPersistTls = true,
+                    isTlsEnabled = false,
+                    shouldPersistTls = !hasStoredTlsValue || storedTlsValue,
                     markUserOverride = false,
                     markV1Migrated = true,
-                    markFaDefaultMigrated = true
-                )
-            }
-            if (!faMigrationDone) {
-                if (defaultForLang) {
-                    val enableForFa = if (!hasUserOverride && (!hasStoredTlsValue || !storedTlsValue)) true else storedTlsValue
-                    return TlsStartupState(
-                        isTlsEnabled = enableForFa,
-                        shouldPersistTls = !hasStoredTlsValue || enableForFa != storedTlsValue,
-                        markUserOverride = false,
-                        markV1Migrated = false,
-                        markFaDefaultMigrated = true
-                    )
-                }
-                val preserveManualEnable = !hasUserOverride && hasStoredTlsValue && storedTlsValue
-                return TlsStartupState(
-                    isTlsEnabled = if (hasStoredTlsValue) storedTlsValue else false,
-                    shouldPersistTls = false,
-                    markUserOverride = preserveManualEnable,
-                    markV1Migrated = false,
-                    markFaDefaultMigrated = true
+                    markFaDefaultMigrated = true,
+                    markV2AllTlsMigrated = true,
+                    markV3AllDisabledMigrated = true,
+                    clearUserOverride = hasUserOverride
                 )
             }
             return TlsStartupState(
-                isTlsEnabled = if (hasStoredTlsValue) storedTlsValue else defaultForLang,
+                isTlsEnabled = if (hasStoredTlsValue) storedTlsValue else false,
                 shouldPersistTls = false,
                 markUserOverride = false,
                 markV1Migrated = false,
-                markFaDefaultMigrated = false
+                markFaDefaultMigrated = false,
+                markV2AllTlsMigrated = false,
+                markV3AllDisabledMigrated = false,
+                clearUserOverride = false
             )
         }
 
         /**
-         * Computes whether switching app language should auto-update TLS 1.2/1.3 without clobbering
-         * an explicit manual override within the active language family.
+         * Keeps the user's current TLS setting intact on language switches so changing app language
+         * never re-enables TLS 1.2/1.3 automatically.
          */
         internal fun resolveTlsOnLanguageChange(
             previousLangCode: String,
@@ -2633,41 +2756,11 @@ class PreferencesManager(private val context: Context) {
             currentTlsEnabled: Boolean,
             hasUserOverride: Boolean
         ): TlsLanguageTransition {
-            val wasPersian = com.mirrly.tgproxy.util.LocaleHelper.isPersianLanguage(
-                langCode = previousLangCode,
-                systemLanguage = systemLanguage
+            return TlsLanguageTransition(
+                shouldUpdateTls = false,
+                newTlsEnabled = currentTlsEnabled,
+                clearUserOverride = false
             )
-            val isNowPersian = com.mirrly.tgproxy.util.LocaleHelper.isPersianLanguage(
-                langCode = newLangCode,
-                systemLanguage = systemLanguage
-            )
-            if (wasPersian == isNowPersian) {
-                return TlsLanguageTransition(
-                    shouldUpdateTls = false,
-                    newTlsEnabled = currentTlsEnabled,
-                    clearUserOverride = false
-                )
-            }
-            if (isNowPersian) {
-                return TlsLanguageTransition(
-                    shouldUpdateTls = !currentTlsEnabled,
-                    newTlsEnabled = true,
-                    clearUserOverride = true
-                )
-            }
-            return if (!hasUserOverride) {
-                TlsLanguageTransition(
-                    shouldUpdateTls = currentTlsEnabled,
-                    newTlsEnabled = false,
-                    clearUserOverride = false
-                )
-            } else {
-                TlsLanguageTransition(
-                    shouldUpdateTls = false,
-                    newTlsEnabled = currentTlsEnabled,
-                    clearUserOverride = false
-                )
-            }
         }
     }
 
@@ -2709,6 +2802,68 @@ class PreferencesManager(private val context: Context) {
             array.put(obj)
         }
         prefs.edit().putString("custom_workers_json", array.toString()).apply()
+        _pendingCorruptedWorkersFlow.value = resolvePendingCorruptedWorkers()
+    }
+
+    fun getCorruptedCustomWorkers(): List<WorkerProfile> {
+        return getCustomWorkers().filter { worker ->
+            com.mirrly.tgproxy.core.WorkerDomainNormalizer.isStoredWorkerCorrupted(worker)
+        }
+    }
+
+    private fun resolvePendingCorruptedWorkers(): List<WorkerProfile> {
+        val corrupted = getCorruptedCustomWorkers()
+        if (corrupted.isEmpty()) return emptyList()
+        val dismissed = prefs.getStringSet(KEY_DISMISSED_CORRUPTED_WORKER_IDS, emptySet()) ?: emptySet()
+        return corrupted.filter { it.id !in dismissed }
+    }
+
+    fun deleteCorruptedCustomWorkers(): Int {
+        val corrupted = getCorruptedCustomWorkers()
+        if (corrupted.isEmpty()) {
+            _pendingCorruptedWorkersFlow.value = emptyList()
+            return 0
+        }
+        val corruptedIds = corrupted.mapTo(HashSet()) { it.id }
+        val prevActiveMtprotoId = prefs.getString(KEY_ACTIVE_WORKER_ID_MTPROTO, null)
+            ?: prefs.getString("active_worker_id", "") ?: ""
+        val prevActiveSocks5Id = prefs.getString(KEY_ACTIVE_WORKER_ID_SOCKS5, null)
+            ?: prefs.getString("active_worker_id", "") ?: ""
+        val prevPrimaryMtprotoId = getUserPrimaryWorkerId(ProxyMode.MTPROTO)
+        val prevPrimarySocks5Id = getUserPrimaryWorkerId(ProxyMode.SOCKS5)
+
+        val remaining = getCustomWorkers().filter { it.id !in corruptedIds }
+        saveCustomWorkers(remaining)
+        val nextValid = remaining.firstOrNull { ProxyConfig.sanitizeDomain(it.domain).isNotBlank() }
+
+        if (prevActiveMtprotoId in corruptedIds) {
+            setActiveWorkerId(nextValid?.id ?: "", mode = ProxyMode.MTPROTO, fromUserAction = false)
+        }
+        if (prevActiveSocks5Id in corruptedIds) {
+            setActiveWorkerId(nextValid?.id ?: "", mode = ProxyMode.SOCKS5, fromUserAction = false)
+        }
+        if (prevPrimaryMtprotoId in corruptedIds) {
+            setUserPrimaryWorkerId(nextValid?.id ?: "", mode = ProxyMode.MTPROTO)
+        }
+        if (prevPrimarySocks5Id in corruptedIds) {
+            setUserPrimaryWorkerId(nextValid?.id ?: "", mode = ProxyMode.SOCKS5)
+        }
+        if (nextValid == null) {
+            setSocks5UplinkMode(ProxyConfig.SOCKS5_UPLINK_FLOWSEAL)
+        }
+        val existingDismissed = prefs.getStringSet(KEY_DISMISSED_CORRUPTED_WORKER_IDS, emptySet()) ?: emptySet()
+        val updatedDismissed = existingDismissed - corruptedIds
+        prefs.edit().putStringSet(KEY_DISMISSED_CORRUPTED_WORKER_IDS, updatedDismissed).apply()
+        _pendingCorruptedWorkersFlow.value = emptyList()
+        return corrupted.size
+    }
+
+    fun dismissPendingCorruptedWorkersNotice() {
+        val currentCorrupted = getCorruptedCustomWorkers()
+        val existingDismissed = prefs.getStringSet(KEY_DISMISSED_CORRUPTED_WORKER_IDS, emptySet()) ?: emptySet()
+        val updated = existingDismissed + currentCorrupted.map { it.id }
+        prefs.edit().putStringSet(KEY_DISMISSED_CORRUPTED_WORKER_IDS, updated).apply()
+        _pendingCorruptedWorkersFlow.value = emptyList()
     }
 
     fun addCustomWorker(
@@ -2719,8 +2874,11 @@ class PreferencesManager(private val context: Context) {
     ): Result<WorkerProfile> {
         val formRes = com.mirrly.tgproxy.core.WorkerDomainNormalizer.normalizeForm(name, domain)
         val cleanDomain = formRes.normalizedDomain
-        if (cleanDomain.isBlank()) {
-            return Result.failure(IllegalArgumentException(context.getString(R.string.pref_worker_err_invalid_domain)))
+        if (!formRes.domainResult.isValid || cleanDomain.isBlank()) {
+            val errMsg = formRes.domainResult.userMessage.ifBlank {
+                context.getString(R.string.pref_worker_err_invalid_domain)
+            }
+            return Result.failure(IllegalArgumentException(errMsg))
         }
 
         val current = getCustomWorkers().toMutableList()
@@ -3114,6 +3272,8 @@ class PreferencesManager(private val context: Context) {
         prefs.edit().apply {
             putString("app_language", langCode)
             putBoolean(KEY_TLS_FA_DEFAULT_MIGRATED, true)
+            putBoolean(KEY_TLS_ALL_ENABLED_MIGRATED_V2, true)
+            putBoolean(KEY_TLS_ALL_DISABLED_MIGRATED_V3, true)
             if (transition.clearUserOverride) {
                 remove(KEY_TLS_USER_OVERRIDE)
             }
@@ -3149,7 +3309,8 @@ class PreferencesManager(private val context: Context) {
     }
 
     fun getIpFamilyPreference(): String {
-        return prefs.getString("ip_family_preference", "IPV4_ONLY") ?: "IPV4_ONLY"
+        return prefs.getString("ip_family_preference", com.mirrly.tgproxy.core.IpFamilyPreference.DUAL_STACK.name)
+            ?: com.mirrly.tgproxy.core.IpFamilyPreference.DUAL_STACK.name
     }
 
     fun setIpFamilyPreference(pref: String) {
@@ -3165,25 +3326,34 @@ class PreferencesManager(private val context: Context) {
     }
 
     fun resetAdvancedSettingsToDefaults(config: ProxyConfig) {
-        prefs.edit().remove(KEY_TLS_USER_OVERRIDE).apply()
-        setTlsEnabled(
-            com.mirrly.tgproxy.util.LocaleHelper.isPersianLanguage(getAppLanguage()),
-            isUserOverride = false
-        )
-        setTlsRecordPaddingEnabled(true)
-        setFlowsealPerDcEnabled(false)
+        prefs.edit()
+            .remove(KEY_TLS_USER_OVERRIDE)
+            .remove(KEY_TCP_NODELAY_USER_OVERRIDE)
+            .putBoolean(KEY_TLS_ALL_ENABLED_MIGRATED_V2, true)
+            .putBoolean(KEY_TLS_ALL_DISABLED_MIGRATED_V3, true)
+            .putBoolean(KEY_TCP_NODELAY_DEFAULT_MIGRATED_V2, true)
+            .putBoolean("is_adaptive_qos_enabled", true)
+            .apply()
+        setTlsEnabled(false, isUserOverride = false)
+        setVpnTlsEnabled(false)
+        setTlsRecordPaddingEnabled(false)
+        setFlowsealPerDcEnabled(true)
+        setForceMobileModeEnabled(true)
+        setDialThrottlingEnabled(true)
         setHappyEyeballsDelayMs(200L)
-        setIpFamilyPreference("IPV4_ONLY")
+        setIpFamilyPreference(com.mirrly.tgproxy.core.IpFamilyPreference.DUAL_STACK.name)
         setSocketKeepAliveSeconds(60)
         config.speedPresetName = com.mirrly.tgproxy.core.SpeedPreset.AUTO.name
         config.applyPreset(com.mirrly.tgproxy.core.SpeedPreset.AUTO)
-        config.tcpNoDelayModeName = com.mirrly.tgproxy.core.NagleMode.ENABLED.name
-        config.tcpNoDelay = false
-        config.isTlsRecordPaddingEnabled = true
-        config.isFlowsealPerDcEnabled = false
+        config.tcpNoDelayModeName = com.mirrly.tgproxy.core.NagleMode.DISABLED.name
+        config.tcpNoDelay = true
+        config.isAdaptiveQoSEnabled = true
+        config.isDialThrottlingEnabled = true
+        config.isTlsRecordPaddingEnabled = false
+        config.isFlowsealPerDcEnabled = true
         config.bufferSizeBytes = 0
         config.happyEyeballsDelayMs = 200L
-        config.ipFamilyPreferenceName = com.mirrly.tgproxy.core.IpFamilyPreference.IPV4_ONLY.name
+        config.ipFamilyPreferenceName = com.mirrly.tgproxy.core.IpFamilyPreference.DUAL_STACK.name
         config.webSocketKeepAliveSeconds = 60
         config.warpUserEndpointOverride = ""
     }
@@ -3480,7 +3650,7 @@ class PreferencesManager(private val context: Context) {
         _isWsRandomizationEnabledFlow.value = enabled
     }
 
-    fun isTlsRecordPaddingEnabled(): Boolean = prefs.getBoolean(KEY_TLS_RECORD_PADDING_ENABLED, true)
+    fun isTlsRecordPaddingEnabled(): Boolean = prefs.getBoolean(KEY_TLS_RECORD_PADDING_ENABLED, false)
 
     fun setTlsRecordPaddingEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_TLS_RECORD_PADDING_ENABLED, enabled).apply()
@@ -3492,7 +3662,7 @@ class PreferencesManager(private val context: Context) {
         } catch (_: Exception) {}
     }
 
-    fun isFlowsealPerDcEnabled(): Boolean = prefs.getBoolean(KEY_FLOWSEAL_PER_DC_ENABLED, false)
+    fun isFlowsealPerDcEnabled(): Boolean = prefs.getBoolean(KEY_FLOWSEAL_PER_DC_ENABLED, true)
 
     fun setFlowsealPerDcEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_FLOWSEAL_PER_DC_ENABLED, enabled).apply()
@@ -3504,7 +3674,7 @@ class PreferencesManager(private val context: Context) {
         } catch (_: Exception) {}
     }
 
-    fun isTlsSplitAllDomainsEnabled(): Boolean = prefs.getBoolean(KEY_TLS_SPLIT_ALL_DOMAINS_ENABLED, false)
+    fun isTlsSplitAllDomainsEnabled(): Boolean = prefs.getBoolean(KEY_TLS_SPLIT_ALL_DOMAINS_ENABLED, true)
 
     fun setTlsSplitAllDomainsEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_TLS_SPLIT_ALL_DOMAINS_ENABLED, enabled).apply()
@@ -3518,7 +3688,7 @@ class PreferencesManager(private val context: Context) {
         }
     }
 
-    fun isWsHttpFallbackEnabled(): Boolean = prefs.getBoolean(KEY_WS_HTTP_FALLBACK_ENABLED, false)
+    fun isWsHttpFallbackEnabled(): Boolean = prefs.getBoolean(KEY_WS_HTTP_FALLBACK_ENABLED, true)
 
     fun setWsHttpFallbackEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_WS_HTTP_FALLBACK_ENABLED, enabled).apply()
@@ -3547,7 +3717,7 @@ class PreferencesManager(private val context: Context) {
         }
     }
 
-    fun isSocks5SafeMediaHandshakeEnabled(): Boolean = prefs.getBoolean(KEY_SOCKS5_SAFE_MEDIA_HANDSHAKE_ENABLED, false)
+    fun isSocks5SafeMediaHandshakeEnabled(): Boolean = prefs.getBoolean(KEY_SOCKS5_SAFE_MEDIA_HANDSHAKE_ENABLED, true)
 
     fun setSocks5SafeMediaHandshakeEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_SOCKS5_SAFE_MEDIA_HANDSHAKE_ENABLED, enabled).apply()
@@ -3561,7 +3731,7 @@ class PreferencesManager(private val context: Context) {
         }
     }
 
-    fun isMediaCdnStripeEnabled(): Boolean = prefs.getBoolean(KEY_MEDIA_CDN_STRIPE_ENABLED, false)
+    fun isMediaCdnStripeEnabled(): Boolean = prefs.getBoolean(KEY_MEDIA_CDN_STRIPE_ENABLED, true)
 
     fun setMediaCdnStripeEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_MEDIA_CDN_STRIPE_ENABLED, enabled).apply()
@@ -3576,22 +3746,28 @@ class PreferencesManager(private val context: Context) {
     }
 
     fun resetMediaRescueSettingsToDefaults(config: ProxyConfig) {
-        setTlsSplitAllDomainsEnabled(false)
-        setWsHttpFallbackEnabled(false)
+        setTlsSplitAllDomainsEnabled(true)
+        setWsHttpFallbackEnabled(true)
         setMediaGatewayMode(0)
-        setSocks5SafeMediaHandshakeEnabled(false)
-        setMediaCdnStripeEnabled(false)
-        config.isTlsSplitAllDomainsEnabled = false
-        config.isWsHttpFallbackEnabled = false
+        setSocks5SafeMediaHandshakeEnabled(true)
+        setMediaCdnStripeEnabled(true)
+        config.isTlsSplitAllDomainsEnabled = true
+        config.isWsHttpFallbackEnabled = true
         config.mediaGatewayMode = 0
-        config.isSocks5SafeMediaHandshakeEnabled = false
-        config.isMediaCdnStripeEnabled = false
+        config.isSocks5SafeMediaHandshakeEnabled = true
+        config.isMediaCdnStripeEnabled = true
     }
 
-    fun isTlsEnabled(): Boolean = prefs.getBoolean(
-        KEY_TLS_ENABLED,
-        com.mirrly.tgproxy.util.LocaleHelper.isPersianLanguage(getAppLanguage())
-    )
+    fun isTlsEnabled(): Boolean = prefs.getBoolean(KEY_TLS_ENABLED, false)
+
+    fun setTcpNoDelayUserOverride(mode: com.mirrly.tgproxy.core.NagleMode) {
+        prefs.edit()
+            .putString("tcp_nodelay_mode", mode.name)
+            .putBoolean("tcp_nodelay", mode == com.mirrly.tgproxy.core.NagleMode.DISABLED)
+            .putBoolean(KEY_TCP_NODELAY_USER_OVERRIDE, true)
+            .putBoolean(KEY_TCP_NODELAY_DEFAULT_MIGRATED_V2, true)
+            .apply()
+    }
 
     fun setTlsEnabled(enabled: Boolean, isUserOverride: Boolean = true) {
         prefs.edit().apply {
@@ -3609,7 +3785,7 @@ class PreferencesManager(private val context: Context) {
         } catch (_: Exception) {}
     }
 
-    fun isVpnTlsEnabled(): Boolean = prefs.getBoolean(KEY_VPN_TLS_ENABLED, true)
+    fun isVpnTlsEnabled(): Boolean = prefs.getBoolean(KEY_VPN_TLS_ENABLED, false)
 
     fun setVpnTlsEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_VPN_TLS_ENABLED, enabled).apply()
@@ -3797,17 +3973,219 @@ class PreferencesManager(private val context: Context) {
         prefs.edit().putBoolean("proxy_service_active", active).apply()
     }
 
-    fun isForceMobileModeEnabled(): Boolean = prefs.getBoolean("force_mobile_mode_enabled", false)
+    fun isForceMobileModeEnabled(): Boolean = prefs.getBoolean("force_mobile_mode_enabled", true)
     fun setForceMobileModeEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("force_mobile_mode_enabled", enabled).apply()
         _forceMobileModeFlow.value = enabled
     }
 
-    fun isDialThrottlingEnabled(): Boolean = prefs.getBoolean("dial_throttling_enabled", false)
+    fun isDialThrottlingEnabled(): Boolean = prefs.getBoolean("dial_throttling_enabled", true)
     fun setDialThrottlingEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("dial_throttling_enabled", enabled).apply()
         _dialThrottlingFlow.value = enabled
         com.mirrly.tgproxy.core.NativeProxy.setDialThrottlingEnabled(enabled)
+    }
+
+    fun isNetworkDefaultsUserDeclined(): Boolean =
+        prefs.getBoolean(KEY_NETWORK_DEFAULTS_USER_DECLINED_V1, false)
+
+    fun isAutoPilotEnabled(): Boolean {
+        if (prefs.contains(KEY_AUTO_PILOT_ENABLED_V1)) {
+            return prefs.getBoolean(KEY_AUTO_PILOT_ENABLED_V1, true)
+        }
+        return !isNetworkDefaultsUserDeclined()
+    }
+
+    fun setAutoPilotEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_PILOT_ENABLED_V1, enabled).apply()
+        _autoPilotEnabledFlow.value = enabled
+        com.mirrly.tgproxy.core.NativeProxy.setAutoPilotEnabled(enabled)
+        if (!enabled) {
+            com.mirrly.tgproxy.core.NativeProxy.cancelAutoCalibration()
+        }
+    }
+
+    fun isAutoPilotLocationAsked(): Boolean =
+        prefs.getBoolean(KEY_AUTO_PILOT_LOCATION_ASKED_V1, false)
+
+    fun setAutoPilotLocationAsked(asked: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_PILOT_LOCATION_ASKED_V1, asked).apply()
+    }
+
+    fun syncFromAutoPilotProfile(profile: com.mirrly.tgproxy.core.AutoPilotProfileSnapshot) {
+        val ka = profile.websocketKeepAliveSeconds.coerceIn(15, 120)
+        val he = profile.happyEyeballsDelayMs.coerceIn(50L, 1000L)
+        val ipPref = when (profile.ipFamilyPreference.uppercase()) {
+            "IPV4_ONLY" -> com.mirrly.tgproxy.core.IpFamilyPreference.IPV4_ONLY.name
+            "IPV6_FIRST" -> com.mirrly.tgproxy.core.IpFamilyPreference.IPV6_FIRST.name
+            else -> com.mirrly.tgproxy.core.IpFamilyPreference.DUAL_STACK.name
+        }
+        val gwMode = profile.mediaGatewayMode.coerceIn(0, 2)
+        val poolSize = profile.mtprotoPoolSize.coerceIn(2, 16)
+        val recvBuf = profile.socketRecvBuf.coerceAtLeast(0)
+        val nagleModeName = if (profile.tcpNodelay) {
+            com.mirrly.tgproxy.core.NagleMode.DISABLED.name
+        } else {
+            com.mirrly.tgproxy.core.NagleMode.ENABLED.name
+        }
+        val splitMode = profile.tlsSplitMode.ifBlank { "sni_mid" }
+        val splitDelayMs = profile.tlsSplitDelayMs.coerceIn(0, 50)
+        val dohMode = profile.dohMode.ifBlank { "auto" }
+        val zombieMaxAge = profile.zombiePoolMaxAgeSecs.coerceIn(15, 600)
+
+        prefs.edit()
+            .putBoolean(KEY_TLS_ENABLED, profile.tlsEnabled)
+            .putBoolean(KEY_TLS_CLIENT_HELLO_SPLIT_ENABLED, profile.tlsClientHelloSplit)
+            .putBoolean(KEY_TLS_SPLIT_ALL_DOMAINS_ENABLED, profile.tlsSplitAllDomains)
+            .putBoolean(KEY_TLS_RECORD_PADDING_ENABLED, profile.tlsRecordPadding)
+            .putBoolean(KEY_WS_HTTP_FALLBACK_ENABLED, profile.wsHttpFallback)
+            .putBoolean(KEY_FLOWSEAL_PER_DC_ENABLED, profile.flowsealPerDcEnabled)
+            .putBoolean(KEY_MEDIA_CDN_STRIPE_ENABLED, profile.mediaCdnStripe)
+            .putBoolean(KEY_SOCKS5_SAFE_MEDIA_HANDSHAKE_ENABLED, profile.socks5SafeMediaHandshake)
+            .putInt(KEY_MEDIA_GATEWAY_MODE, gwMode)
+            .putInt(KEY_SOCKS5_UPLINK_MODE, profile.socks5UplinkMode)
+            .putBoolean("force_mobile_mode_enabled", profile.cellularProfile)
+            .putBoolean("dial_throttling_enabled", profile.dialThrottling)
+            .putBoolean("is_adaptive_qos_enabled", profile.adaptiveQos)
+            .putString("ip_family_preference", ipPref)
+            .putLong("happy_eyeballs_delay_ms", he)
+            .putInt("socket_keep_alive_seconds", ka)
+            .putBoolean("tcp_nodelay", profile.tcpNodelay)
+            .putString("tcp_nodelay_mode", nagleModeName)
+            .putBoolean("socks5_optimistic_response", profile.socks5Optimistic)
+            .putInt("pool_size", poolSize)
+            .putInt("mtproto_standby_per_active_slot", poolSize.coerceIn(1, 4))
+            .putInt("buffer_size_bytes", recvBuf)
+            .putString("tls_split_mode", splitMode)
+            .putInt("tls_split_delay_ms", splitDelayMs)
+            .putBoolean("tls_record_fragment_enabled", profile.tlsRecordFragment)
+            .putInt("tcp_mss_bytes", profile.tcpMss)
+            .putString("doh_mode", dohMode)
+            .putInt("zombie_pool_max_age_secs", zombieMaxAge)
+            .apply()
+
+        _isTlsEnabledFlow.value = profile.tlsEnabled
+        _isTlsClientHelloSplitEnabledFlow.value = profile.tlsClientHelloSplit
+        _isTlsSplitAllDomainsEnabledFlow.value = profile.tlsSplitAllDomains
+        _isTlsRecordPaddingEnabledFlow.value = profile.tlsRecordPadding
+        _isWsHttpFallbackEnabledFlow.value = profile.wsHttpFallback
+        _isFlowsealPerDcEnabledFlow.value = profile.flowsealPerDcEnabled
+        _isMediaCdnStripeEnabledFlow.value = profile.mediaCdnStripe
+        _isSocks5SafeMediaHandshakeEnabledFlow.value = profile.socks5SafeMediaHandshake
+        _mediaGatewayModeFlow.value = gwMode
+        _socks5UplinkModeFlow.value = profile.socks5UplinkMode
+        _forceMobileModeFlow.value = profile.cellularProfile
+        _dialThrottlingFlow.value = profile.dialThrottling
+
+        try {
+            val app = context.applicationContext as? MirrlyApplication ?: return
+            val cfg = app.config
+            cfg.isTlsEnabled = profile.tlsEnabled
+            cfg.isTlsClientHelloSplitEnabled = profile.tlsClientHelloSplit
+            cfg.isTlsSplitAllDomainsEnabled = profile.tlsSplitAllDomains
+            cfg.isTlsRecordPaddingEnabled = profile.tlsRecordPadding
+            cfg.isWsHttpFallbackEnabled = profile.wsHttpFallback
+            cfg.isFlowsealPerDcEnabled = profile.flowsealPerDcEnabled
+            cfg.isMediaCdnStripeEnabled = profile.mediaCdnStripe
+            cfg.isSocks5SafeMediaHandshakeEnabled = profile.socks5SafeMediaHandshake
+            cfg.mediaGatewayMode = gwMode
+            cfg.socks5UplinkMode = profile.socks5UplinkMode
+            cfg.isDialThrottlingEnabled = profile.dialThrottling
+            cfg.isAdaptiveQoSEnabled = profile.adaptiveQos
+            cfg.ipFamilyPreferenceName = ipPref
+            cfg.happyEyeballsDelayMs = he
+            cfg.webSocketKeepAliveSeconds = ka
+            cfg.tcpNoDelay = profile.tcpNodelay
+            cfg.tcpNoDelayModeName = nagleModeName
+            cfg.socks5OptimisticResponse = profile.socks5Optimistic
+            cfg.mtprotoStandbyPerActiveSlotValue = poolSize.coerceIn(1, 4)
+            cfg.bufferSizeBytes = recvBuf
+            cfg.tlsSplitMode = splitMode
+            cfg.tlsSplitDelayMs = splitDelayMs
+            cfg.tlsRecordFragmentEnabled = profile.tlsRecordFragment
+            cfg.tcpMssBytes = profile.tcpMss
+            cfg.dohMode = dohMode
+            cfg.zombiePoolMaxAgeSecs = zombieMaxAge
+            app.saveConfig()
+        } catch (_: Exception) {}
+    }
+
+    fun acceptNetworkDefaultsNotice() {
+        prefs.edit()
+            .putString(KEY_NETWORK_DEFAULTS_NOTICE_STATE_V1, NetworkDefaultsNoticePolicy.STATE_ACCEPTED)
+            .remove(KEY_NETWORK_DEFAULTS_BACKUP_V1)
+            .apply()
+        _pendingNetworkDefaultsNoticeFlow.value = false
+    }
+
+    fun declineAndRevertNetworkDefaultsNotice() {
+        val snapshot = NetworkDefaultsSnapshot.deserialize(
+            prefs.getString(KEY_NETWORK_DEFAULTS_BACKUP_V1, null)
+        )
+        prefs.edit()
+            .putBoolean(KEY_TLS_RECORD_PADDING_ENABLED, snapshot.tlsRecordPaddingEnabled)
+            .putBoolean(KEY_FLOWSEAL_PER_DC_ENABLED, snapshot.flowsealPerDcEnabled)
+            .putInt("socket_keep_alive_seconds", snapshot.webSocketKeepAliveSeconds.coerceIn(15, 120))
+            .putString("ip_family_preference", snapshot.ipFamilyPreferenceName)
+            .putBoolean("is_adaptive_qos_enabled", snapshot.adaptiveQoSEnabled)
+            .putBoolean("dial_throttling_enabled", snapshot.dialThrottlingEnabled)
+            .putBoolean("force_mobile_mode_enabled", snapshot.forceMobileModeEnabled)
+            .putBoolean(KEY_TLS_SPLIT_ALL_DOMAINS_ENABLED, snapshot.tlsSplitAllDomainsEnabled)
+            .putBoolean(KEY_WS_HTTP_FALLBACK_ENABLED, snapshot.wsHttpFallbackEnabled)
+            .putBoolean(KEY_SOCKS5_SAFE_MEDIA_HANDSHAKE_ENABLED, snapshot.socks5SafeMediaHandshakeEnabled)
+            .putBoolean(KEY_MEDIA_CDN_STRIPE_ENABLED, snapshot.mediaCdnStripeEnabled)
+            .putString(KEY_NETWORK_DEFAULTS_NOTICE_STATE_V1, NetworkDefaultsNoticePolicy.STATE_DECLINED)
+            .putBoolean(KEY_NETWORK_DEFAULTS_USER_DECLINED_V1, true)
+            .remove(KEY_NETWORK_DEFAULTS_BACKUP_V1)
+            .commit()
+
+        _isTlsRecordPaddingEnabledFlow.value = snapshot.tlsRecordPaddingEnabled
+        _isFlowsealPerDcEnabledFlow.value = snapshot.flowsealPerDcEnabled
+        _forceMobileModeFlow.value = snapshot.forceMobileModeEnabled
+        _dialThrottlingFlow.value = snapshot.dialThrottlingEnabled
+        _isTlsSplitAllDomainsEnabledFlow.value = snapshot.tlsSplitAllDomainsEnabled
+        _isWsHttpFallbackEnabledFlow.value = snapshot.wsHttpFallbackEnabled
+        _isSocks5SafeMediaHandshakeEnabledFlow.value = snapshot.socks5SafeMediaHandshakeEnabled
+        _isMediaCdnStripeEnabledFlow.value = snapshot.mediaCdnStripeEnabled
+        _pendingNetworkDefaultsNoticeFlow.value = false
+        if (!prefs.contains(KEY_AUTO_PILOT_ENABLED_V1)) {
+            _autoPilotEnabledFlow.value = false
+            com.mirrly.tgproxy.core.NativeProxy.setAutoPilotEnabled(false)
+        }
+
+        try {
+            val app = context.applicationContext as? MirrlyApplication
+            if (app != null) {
+                val ipPref = runCatching {
+                    com.mirrly.tgproxy.core.IpFamilyPreference.valueOf(snapshot.ipFamilyPreferenceName)
+                }.getOrDefault(com.mirrly.tgproxy.core.IpFamilyPreference.IPV4_ONLY)
+                app.config.isTlsRecordPaddingEnabled = snapshot.tlsRecordPaddingEnabled
+                app.config.isFlowsealPerDcEnabled = snapshot.flowsealPerDcEnabled
+                app.config.webSocketKeepAliveSeconds = snapshot.webSocketKeepAliveSeconds.coerceIn(15, 120)
+                app.config.ipFamilyPreferenceName = ipPref.name
+                app.config.isAdaptiveQoSEnabled = snapshot.adaptiveQoSEnabled
+                app.config.isDialThrottlingEnabled = snapshot.dialThrottlingEnabled
+                app.config.isTlsSplitAllDomainsEnabled = snapshot.tlsSplitAllDomainsEnabled
+                app.config.isWsHttpFallbackEnabled = snapshot.wsHttpFallbackEnabled
+                app.config.isSocks5SafeMediaHandshakeEnabled = snapshot.socks5SafeMediaHandshakeEnabled
+                app.config.isMediaCdnStripeEnabled = snapshot.mediaCdnStripeEnabled
+
+                app.proxyServer.applyTlsRecordPaddingEnabled(snapshot.tlsRecordPaddingEnabled)
+                app.proxyServer.applyFlowsealPerDcEnabled(snapshot.flowsealPerDcEnabled)
+                app.proxyServer.setAdaptiveQoSEnabled(snapshot.adaptiveQoSEnabled)
+                app.proxyServer.applyAdvancedNetworkSettings(
+                    ipFamilyPreference = ipPref,
+                    webSocketKeepAliveSeconds = app.config.webSocketKeepAliveSeconds
+                )
+                app.proxyServer.applyTlsSplitAllDomainsEnabled(snapshot.tlsSplitAllDomainsEnabled)
+                app.proxyServer.applyWsHttpFallbackEnabled(snapshot.wsHttpFallbackEnabled)
+                app.proxyServer.applySocks5SafeMediaHandshakeEnabled(snapshot.socks5SafeMediaHandshakeEnabled)
+                app.proxyServer.applyMediaCdnStripeEnabled(snapshot.mediaCdnStripeEnabled)
+                app.saveConfig()
+            }
+            com.mirrly.tgproxy.core.NativeProxy.setDialThrottlingEnabled(snapshot.dialThrottlingEnabled)
+        } catch (_: Exception) {
+        }
     }
 
     // ── Log Settings & Load Optimization ────────────────────────────────────

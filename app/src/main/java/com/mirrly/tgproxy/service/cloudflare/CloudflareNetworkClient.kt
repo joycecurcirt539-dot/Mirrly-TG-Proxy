@@ -25,6 +25,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
@@ -57,12 +58,25 @@ object CloudflareNetworkClient {
             .build()
     }
 
+    private val ipv4FirstSystemDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> =
+            prioritizeIpv4First(Dns.SYSTEM.lookup(hostname))
+    }
+
+    internal fun prioritizeIpv4First(addresses: List<InetAddress>): List<InetAddress> {
+        if (addresses.size <= 1) return addresses
+        val v4 = addresses.filterIsInstance<Inet4Address>()
+        if (v4.isEmpty() || v4.size == addresses.size) return addresses
+        val other = addresses.filter { it !is Inet4Address }
+        return v4 + other
+    }
+
     /**
-     * Client utilizing system DNS and TCP-level TLS ClientHello fragmentation to bypass TSPU.
+     * Client utilizing IPv4-prioritized system DNS and TCP-level TLS ClientHello fragmentation to bypass TSPU.
      */
     private val tlsFragmentHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .dns(Dns.SYSTEM)
+            .dns(ipv4FirstSystemDns)
             .socketFactory(TlsFragmentingSocketFactory())
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
@@ -76,6 +90,7 @@ object CloudflareNetworkClient {
      */
     private val directHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .dns(ipv4FirstSystemDns)
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .writeTimeout(25, TimeUnit.SECONDS)

@@ -91,6 +91,8 @@ class MirrlyVpnService : VpnService() {
     private var isScreenOn: Boolean = true
     @Volatile
     private var isForegroundPromoted: Boolean = false
+    @Volatile
+    private var protectCallbackRegistered: Boolean = false
     private val lifecycleLock = Any()
 
     companion object {
@@ -153,6 +155,10 @@ class MirrlyVpnService : VpnService() {
         }
 
         fun restart(context: Context) {
+            if (!_vpnStatus.value.isRunning && _vpnStatus.value.internalState == VpnInternalState.IDLE) {
+                AppLogger.d(TAG, "Перезапуск MirrlyVpnService пропущен: туннель не активен")
+                return
+            }
             val useFgs = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
             val intent = Intent(context, MirrlyVpnService::class.java).apply {
                 action = ACTION_RESTART
@@ -195,25 +201,8 @@ class MirrlyVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         NotificationHelper.createNotificationChannel(this)
-        VpnSocketProtector.register(
-            onProtectSocket = { socket -> protect(socket) },
-            onProtectDatagram = { socket -> protect(socket) },
-            onProtectFd = { fd -> protect(fd) }
-        )
-        NativeProxy.setProtectCallback { fd ->
-            val ok = try {
-                protect(fd)
-            } catch (e: Exception) {
-                Log.w(TAG, "VPN [Protect]: protect(fd=$fd) исключение: ${e.message}")
-                AppLogger.w(TAG, "VPN [Protect]: protect(fd=$fd) исключение: ${e.message}")
-                false
-            }
-            Log.i(TAG, "VPN [Protect]: protect_socket_fd(fd=$fd) -> $ok")
-            AppLogger.i(TAG, "VPN [Protect]: protect_socket_fd(fd=$fd) -> $ok")
-            ok
-        }
         registerSleepWakeReceiver()
-        AppLogger.i(TAG, "Служба MirrlyVpnService инициализирована с защитой сокетов и приемником сна/пробуждения")
+        AppLogger.i(TAG, "Служба MirrlyVpnService инициализирована с приемником сна/пробуждения")
     }
 
     /**
@@ -293,9 +282,20 @@ class MirrlyVpnService : VpnService() {
         sleepWakeReceiver = null
     }
 
-    private fun promoteToForeground(statusText: String) {
-        val initialNotif = buildVpnNotification(statusText)
-        try {
+    private fun promoteToForeground(statusText: String): Boolean {
+        return try {
+            val initialNotif = try {
+                buildVpnNotification(statusText)
+            } catch (t: Throwable) {
+                AppLogger.w(TAG, "Ошибка сборки VPN-уведомления, используется резервное: ${t.message}")
+                NotificationCompat.Builder(this, NotificationHelper.VPN_CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_vpn)
+                    .setContentTitle(getString(R.string.vpn_tunnel_title))
+                    .setContentText(statusText)
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .build()
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 try {
                     startForeground(
@@ -305,6 +305,18 @@ class MirrlyVpnService : VpnService() {
                     )
                 } catch (sec: SecurityException) {
                     AppLogger.w(TAG, "SYSTEM_EXEMPTED FGS fallback to SPECIAL_USE: ${sec.message}")
+                    startForeground(
+                        NotificationHelper.VPN_NOTIFICATION_ID,
+                        initialNotif,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                    )
+                } catch (ise: IllegalStateException) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        ise is android.app.ForegroundServiceStartNotAllowedException
+                    ) {
+                        throw ise
+                    }
+                    AppLogger.w(TAG, "SYSTEM_EXEMPTED FGS IllegalState fallback to SPECIAL_USE: ${ise.message}")
                     startForeground(
                         NotificationHelper.VPN_NOTIFICATION_ID,
                         initialNotif,
@@ -321,8 +333,10 @@ class MirrlyVpnService : VpnService() {
                 startForeground(NotificationHelper.VPN_NOTIFICATION_ID, initialNotif)
             }
             isForegroundPromoted = true
-        } catch (e: Exception) {
-            AppLogger.e(TAG, "Не удалось перевести MirrlyVpnService в foreground: ${e.message}")
+            true
+        } catch (t: Throwable) {
+            AppLogger.e(TAG, "Не удалось перевести MirrlyVpnService в foreground: ${t.message}")
+            false
         }
     }
 
@@ -342,8 +356,13 @@ class MirrlyVpnService : VpnService() {
         val startedAsForeground = intent?.getBooleanExtra(EXTRA_STARTED_AS_FOREGROUND, false) == true
         // Android 8+ requires startForeground() unconditionally before any early return or stopSelf()
         // when the service was launched via startForegroundService().
-        if (action == ACTION_START || action == ACTION_RESTART || action == SERVICE_INTERFACE || startedAsForeground) {
-            promoteToForeground("Подготовка защищенного туннеля...")
+        val requiresForeground = action == ACTION_START || action == ACTION_RESTART || action == SERVICE_INTERFACE || startedAsForeground
+        if (requiresForeground && !promoteToForeground("Подготовка защищенного туннеля...")) {
+            AppLogger.e(TAG, "Не удалось перевести MirrlyVpnService в foreground для $action; остановка службы")
+            MirrlyApplication.instance.prefsManager.setVpnModeEnabled(false)
+            updateState(VpnInternalState.FAILED, VpnFailureReason.ESTABLISH_FAILED)
+            stopSelf()
+            return START_NOT_STICKY
         }
         when (action) {
             ACTION_START -> startVpn()
@@ -500,6 +519,7 @@ class MirrlyVpnService : VpnService() {
             AppLogger.i(TAG, "VPN [Protect]: protect_socket_fd(fd=$fd) -> $ok")
             ok
         }
+        protectCallbackRegistered = true
 
         val previousStop = stopJob
         startJob = serviceScope.launch(vpnDispatcher) {
@@ -1025,6 +1045,15 @@ class MirrlyVpnService : VpnService() {
         ProxyResurrectionManager.cancelIfNoActiveServices(this)
         isResetting.set(false)
         vpnGeneration.incrementAndGet()
+        // Clear protect callbacks synchronously so a revoked VPN never causes SOCKS5/MTProto
+        // sockets to abort on VpnService.protect() == false before async teardown finishes.
+        protectCallbackRegistered = false
+        try {
+            VpnSocketProtector.unregister()
+        } catch (_: Exception) {}
+        try {
+            NativeProxy.clearProtectCallback()
+        } catch (_: Exception) {}
         updateState(VpnInternalState.STOPPING)
 
         startJob?.cancel()
@@ -1099,6 +1128,12 @@ class MirrlyVpnService : VpnService() {
 
     override fun onRevoke() {
         AppLogger.w(TAG, "Системное разрешение VpnService отозвано системой/пользователем (Task N02)")
+        try {
+            VpnSocketProtector.unregister()
+        } catch (_: Exception) {}
+        try {
+            NativeProxy.clearProtectCallback()
+        } catch (_: Exception) {}
         updateState(VpnInternalState.FAILED, VpnFailureReason.REVOKED)
         stopVpn()
         super.onRevoke()
@@ -1107,6 +1142,15 @@ class MirrlyVpnService : VpnService() {
     override fun onDestroy() {
         AppLogger.i(TAG, "MirrlyVpnService: onDestroy вызван, выполняется финализация ресурсов")
         isForegroundPromoted = false
+        if (protectCallbackRegistered) {
+            protectCallbackRegistered = false
+            try {
+                VpnSocketProtector.unregister()
+            } catch (_: Exception) {}
+            try {
+                NativeProxy.clearProtectCallback()
+            } catch (_: Exception) {}
+        }
         unregisterSleepWakeReceiver()
         // Отменяем стартовые и мониторинговые корутины.
         // stopJob уже работает с NonCancellable — повторный stopVpn() создаёт гонку

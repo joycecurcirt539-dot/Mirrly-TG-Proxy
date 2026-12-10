@@ -4,15 +4,15 @@
 
 ## [v2.1.4]
 
-VPN WARP MASQUE, Smart DNS и исправление сетевых проб.
+Полностью рабочий WARP MASQUE VPN и сетевой Автопилот.
 
 ---
 ## 1. Контрольные отпечатки SHA-256
-* **MTGP [2.1.4+34] [universal].apk SHA-256**: `7799E6331E1E1A882618E0410801489E9C9C7E7A2362E0F4C34AEC87048C48F0`
-* **MTGP [2.1.4+34] [arm64-v8a].apk SHA-256**: `3974FF23B2C7DCE53D3F726D0549D0CF42E2407BE867D50B79C0705B44EB316B`
-* **MTGP [2.1.4+34] [armeabi-v7a].apk SHA-256**: `0A22F0EC4B80452962373C9E071C9EE838EE97BA5C367A4889A4397BF999B5DA`
-* **MTGP [2.1.4+34] [x86_64].apk SHA-256**: `C1A5A02A662C63EAC79070315AF82C99838AE5C33C5122B12E27E2162915A444`
-* **MTGP [2.1.4+34] [x86].apk SHA-256**: `23AFB6281BF882F02CBA848F098FB058FF689BE87DDA470C55B51244BF9BB985`
+* **MTGP [2.1.4+34] [universal].apk SHA-256**: `3A7D1AA64563B0FD2E59DD443CA44E03FB9EDFDFFA0B492573FD6E493400DE3E`
+* **MTGP [2.1.4+34] [arm64-v8a].apk SHA-256**: `53E33031A870284BDAB672F462B0DDAA96EFAD817898A5486E76C1A64DF660DA`
+* **MTGP [2.1.4+34] [armeabi-v7a].apk SHA-256**: `770A4F2527F1D9E339E53D3421A0B202AB064FB5C5B6209345068421043F2404`
+* **MTGP [2.1.4+34] [x86_64].apk SHA-256**: `7F559DFEE7A3B04BA1BAEEE554F62E60FAC08FF41BB9CE494C40565DAD16E449`
+* **MTGP [2.1.4+34] [x86].apk SHA-256**: `FBDB55CB28FAB5F043782092D0E5EEC8DBE0C20407842F17551B7B6CF61100EF`
 * **SHA-256 подписи (Release)**: `00:32:69:CB:70:12:DF:37:61:E7:D3:92:79:5C:C3:55:02:43:39:A4:B2:1B:3F:B5:75:A4:C9:2B:CC:DD:25:16`
 
 ---
@@ -26,22 +26,31 @@ VPN WARP MASQUE, Smart DNS и исправление сетевых проб.
 ---
 ## 3. Ключевые изменения
 
-### VPN WARP MASQUE и разделение нативных модулей
-* **Новый движок `masquevpn` (`libmasquevpn.so`)**: добавлена реализация Cloudflare WARP поверх `MASQUE` (`HTTP/3` и `HTTP/2` `CONNECT-IP`) на базе `quiche` и BoringSSL с защитой сокетов и отдельной панелью управления аккаунтом.
-* **Smart DNS и фильтры обхода**: добавлены режимы DNS (`1.1.1.1`, `Выборочный` по 7 категориям сервисов и `Полный DNS`) с пресетами `Авто`, `WebShift`, `Malw.link`, `DNS-AI`, `MagicDNS`, собственным адресом резолвера и списком пользовательских доменов.
-* **Выделение модуля `mirrlyvpn`**: L3 VPN, WireGuard и AmneziaWG вынесены из `mirrlyengine` в отдельный Rust-крейт `mirrlyvpn` с разделением JNA-привязок на `ProxyLibrary` и `VpnLibrary`.
-* **Управление TLS в VPN-туннеле**: добавлен переключатель обработки Private DNS по DoT (`:853`) и резервных TCP-проб (`:443`) внутри туннеля.
+### Сетевой Автопилот (`Auto-Pilot`)
+* **4-фазная калибровка сети (`PHASE_0_AUTOPILOT`)**: при старте прокси или запуске проверки вручную ядро проверяет текущее подключение по 4 этапам:
+  * **Стек IP и `Happy Eyeballs`**: выявление нерабочего `IPv6` (blackhole), выбор приоритета `IPv4`/`IPv6`/`Dual-Stack` и проверка резервного HTTP-порта `80`.
+  * **Матрица `TLS` и обхода DPI**: подбор фрагментации `TLS` (`ClientHello` / `recordFragment`), выравнивания записей и параметров `TLS Split`.
+  * **Дата-центры `DC1`–`DC5` и медиа**: проверка доступности чатов и медиа по каждому DC, разделение узлов `Flowseal` по дата-центрам и усиление защиты медиа.
+  * **Сотовый профиль, `QoS` и удержание**: настройка троттлинга, адаптация `NAT keepalive`, `TCP MSS` и режима `DoH`.
+* **Кэширование профилей и отпечаток сети**: `NetworkIdentityResolver` формирует анонимизированный отпечаток текущей сети (с опциональным разрешением геолокации для различения конкретных точек доступа Wi-Fi). Калибровка ограничена лимитом `25` с с применением частичного профиля при таймауте.
+* **Интерфейс Автопилота**: добавлены вкладка настроек `Автопилот` (`SettingsAutopilotTab`), шторка калибровки (`AutoPilotCalibrationSheet`) и индикатор статуса на главном экране с журналом решений, таблицей здоровья `DC1`–`DC5`, трассировкой проб, кнопками перекалибровки и сброса кэша, а также блокировкой конфликтующих ручных настроек.
 
-### Сетевой стек, пробы и обход DPI (исправления `#61`–`#64`)
-* **Маршрутизация и резервный Anycast-резолвинг (`#64`)**: добавлена маршрутизация доменов `Flowseal` по дата-центрам Telegram (`DC1`–`DC5`), отбрасывание bogon-адресов и резервная подстановка публичных Cloudflare Anycast IP в `mirrlyengine` и `WorkerPingTester`; пробы в `WorkerPingTester` используют `TLS ClientHello`-фрагментацию через `TlsFragmentingSocketFactory`.
-* **Многопоточные пробы и учёт здоровых доменов (`#62`, `#63`)**: функция `ping_worker_endpoint` переведена на параллельный стаггерный Happy Eyeballs (`JoinSet`), добавлено ограничение чтения HTTP-проб `2500` мс, общий лимит `LocalProxyServer.probeTransportHealth` увеличен с `2500` до `4500` мс, а успешные подключения пула `WsPool` / `SOCKS5` сбрасывают `consecutive_failures` и обновляют RTT в балансировщике.
-* **Media Rescue и FFI-синхронизация**: добавлен режим восстановления загрузки медиа (`Media Rescue`) и обновлена синхронизация конфигурации с нативным ядром.
+### Полностью рабочий VPN на базе WARP MASQUE
+* **Движок `masquevpn` (`libmasquevpn.so`)**: системный VPN работает на базе Cloudflare WARP поверх `MASQUE` (`HTTP/3` и `HTTP/2` `CONNECT-IP`) на `quiche` и BoringSSL с защитой сокетов и отдельной панелью управления аккаунтом.
+* **Выделение модуля `mirrlyvpn`**: стек WireGuard и AmneziaWG вынесен из `mirrlyengine` в отдельный Rust-крейт `mirrlyvpn` с разделением JNA-привязок на `ProxyLibrary` и `VpnLibrary`.
+* **Smart DNS, игровой контур и правила маршрутизации**:
+  * Реализованы режимы `1.1.1.1`, `Выборочный` и `Полный DNS` с пресетами (`Авто`, `WebShift`, `Malw.link`, `DNS-AI`, `MagicDNS`), а также отдельный контур DNS для игр (`Авто`, `Null's Proxy`, `AstraCat`, свой адрес DoH/DoT).
+  * Добавлена шторка настройки DNS для конкретных сайтов и игр (`DnsRoutingRulesSheet`, `GameAppDnsCatalog`) с изоляцией кэша DNS по маршрутам.
+* **Split Tunneling и стабильность туннеля**: добавлены быстрые пресеты исключений для российских сервисов и OEM-телеметрии (`SplitTunnelPresets`), управление Private DNS по `DoT :853` и резервными TCP-пробами `:443`, синхронная очистка коллбеков `VpnService.protect()` при остановке и поддержка работы `SOCKS5`/`MTProto` при активном внешнем системном VPN (`NetworkCapabilityPolicy`).
 
-### Безопасность, зависимости и стабильность
-* **Хранилище AI-ключей и библиотеки**: `AiKeyManager` переведён с deprecated `androidx.security:security-crypto` на шифрование `AES-256-GCM` через `WarpKeystoreEncryption` (`AndroidKeyStore`), обновлены `bcprov-jdk18on` (`1.87`) и `jna` (`5.19.1`).
-* **Защита запуска Foreground-служб (`#61`)**: `MasqueVpnService` и `ProxyForegroundService` гарантированно переводятся в Foreground-режим до ранних выходов с сериализацией запуска и резервным переключением типов `SYSTEM_EXEMPTED` / `SPECIAL_USE` на Android 14+.
-* **Изоляция политики автозапуска (`AutostartPolicy`)**: разделено автоматическое восстановление режимов `PROXY` и `VPN` в `BootReceiver`, `ProxyResurrectionManager` и `VpnTileService`.
-* **Реструктуризация настроек и интерфейс**: экран настроек разделён на модульные вкладки (`SettingsNetworkTab`, `SettingsSystemTab`, `SettingsAppearanceTab`, `SettingsAboutTab`), добавлен пресет обоев `RANALDU` и доработан таймер сна `SleepTimerManager`.
+### Прочие изменения (накопительно с `v2.1.3`)
+* **Маршрутизация `Flowseal` и пробы (`#62`–`#64`)**: разделение доменов по дата-центрам `DC1`–`DC5`, фильтрация bogon-адресов и резервный Anycast-резолвинг; параллельные пробы `ping_worker_endpoint`, таймаут `probeTransportHealth` увеличен с `2500` до `4500` мс, сброс ошибок и обновление RTT в `WsPool` / `SOCKS5`.
+* **Media Rescue и восстановление воркеров**: добавлен режим `Media Rescue`, расширена нормализация доменов (`WorkerDomainNormalizer`) и добавлена шторка восстановления повреждённых конфигураций воркеров (`CorruptedWorkersRecoverySheet`).
+* **Профиль настроек по умолчанию**: однократное уведомление об обновлении сетевых дефолтов для ранее установленных версий (`NetworkDefaultsNoticeSheet`) с возможностью отката.
+* **Тепловой и энергосберегающий `QoS`**: в `BatteryThermalQoSEngine` добавлен учёт температуры батареи, скорости нагрева и тока разряда с передачей телеметрии в нативное ядро.
+* **Foreground-службы и автозапуск (`#61`)**: гарантированный перевод `MasqueVpnService`, `MirrlyVpnService` и `ProxyForegroundService` в Foreground-режим на Android 14+ с fallback `SYSTEM_EXEMPTED` / `SPECIAL_USE` и разделение политики автозапуска `PROXY` и `VPN`.
+* **Безопасность и зависимости**: перевод `AiKeyManager` с `androidx.security:security-crypto` на `AES-256-GCM` (`AndroidKeyStore`), обновление `bcprov-jdk18on` (`1.87`) и `jna` (`5.19.1`).
+* **Настройки и оформление**: модульные вкладки настроек, пресет обоев `RANALDU`, доработки `SleepTimerManager`, опциональная кнопка `Ron` и диалог предложений.
 
 ## [v2.1.3]
 

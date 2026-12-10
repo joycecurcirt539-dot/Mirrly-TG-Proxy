@@ -78,6 +78,8 @@ pub struct EngineStatusSnapshot {
     pub reconnect_count: u32,
     pub active_dns_provider: Option<String>,
     pub dns_latency_ms: Option<u32>,
+    pub active_game_dns_provider: Option<String>,
+    pub game_dns_latency_ms: Option<u32>,
     pub smart_dns_queries: u64,
     pub error_code: Option<String>,
     pub error_message: Option<String>,
@@ -96,6 +98,8 @@ impl EngineStatusSnapshot {
             reconnect_count: 0,
             active_dns_provider: None,
             dns_latency_ms: None,
+            active_game_dns_provider: None,
+            game_dns_latency_ms: None,
             smart_dns_queries: 0,
             error_code: None,
             error_message: None,
@@ -774,6 +778,18 @@ fn sync_status(
             SmartDnsMode::SmartAi | SmartDnsMode::FullCustom => smart_telemetry.active_provider(),
         };
         snap.dns_latency_ms = smart_telemetry.last_rtt_ms();
+        snap.active_game_dns_provider = match dns_mode {
+            SmartDnsMode::Standard => None,
+            SmartDnsMode::SmartAi | SmartDnsMode::FullCustom => {
+                smart_telemetry.active_game_provider()
+            }
+        };
+        snap.game_dns_latency_ms = match dns_mode {
+            SmartDnsMode::Standard => None,
+            SmartDnsMode::SmartAi | SmartDnsMode::FullCustom => {
+                smart_telemetry.last_game_rtt_ms()
+            }
+        };
         snap.smart_dns_queries = smart_telemetry.resolved_queries();
         if let RuntimeHealth::Failed { message, failure: f, .. } = &health {
             snap.error_code = Some(f.code.as_str().to_owned());

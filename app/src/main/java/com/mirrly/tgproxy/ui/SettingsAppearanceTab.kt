@@ -21,15 +21,22 @@ package com.mirrly.tgproxy.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.mirrly.tgproxy.MirrlyApplication
 import com.mirrly.tgproxy.R
 import com.mirrly.tgproxy.ui.theme.LocalProtocolColors
+import com.mirrly.tgproxy.ui.theme.TextMuted
 import com.mirrly.tgproxy.ui.theme.staggeredEntrance
 
 @Composable
@@ -44,6 +51,8 @@ fun SettingsAppearanceTab(
     val accent = LocalProtocolColors.current.primary
     val isHomeModeSwipeEnabled by prefs.isHomeModeSwipeEnabledFlow.collectAsState()
     val isWorkerSwipeEnabled by prefs.isWorkerSwipeEnabledFlow.collectAsState()
+    val isRonButtonEnabled by prefs.ronButtonEnabledFlow.collectAsState()
+    var showSuggestIdeaDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -136,5 +145,52 @@ fun SettingsAppearanceTab(
                 )
             }
         }
+
+        // ── 3. ПРИКОЛЮШКИ ПОДПИСЧИКОВ ─────────────────────────────────────────
+        Column(modifier = Modifier.fillMaxWidth()) {
+            SettingsGroupHeader(title = stringResource(R.string.settings_group_subscriber_perks))
+            SettingsGroupCard {
+                SettingsSwitchRow(
+                    rowKey = "perks_ron_button",
+                    title = stringResource(R.string.settings_ron_button_title),
+                    inlineDesc = stringResource(R.string.settings_inline_ron_button),
+                    checked = isRonButtonEnabled,
+                    onCheckedChange = { prefs.setRonButtonEnabled(it) },
+                    expandedInfoKey = expandedInfoKey,
+                    onToggleInfo = onToggleInfo,
+                    accentColor = accent,
+                    leadingIcon = R.drawable.ic_star
+                )
+                SettingsRowDivider()
+                Text(
+                    text = stringResource(R.string.settings_subscriber_perks_desc),
+                    color = TextMuted,
+                    fontSize = 12.sp,
+                    lineHeight = 16.5.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 2.dp)
+                )
+                SettingsActionRow(
+                    rowKey = "perks_suggest_idea",
+                    title = stringResource(R.string.settings_subscriber_perks_suggest),
+                    valueText = stringResource(R.string.tg_channel_tag_handle),
+                    valueColor = accent,
+                    leadingIcon = R.drawable.ic_telegram,
+                    leadingIconTint = accent,
+                    accentColor = accent,
+                    onClick = { showSuggestIdeaDialog = true }
+                )
+            }
+        }
+    }
+
+    if (showSuggestIdeaDialog) {
+        ExternalLinkConfirmDialog(
+            url = "https://t.me/WhyOKyHb",
+            onDismiss = { showSuggestIdeaDialog = false },
+            title = stringResource(R.string.settings_subscriber_perks_dialog_title),
+            description = stringResource(R.string.settings_subscriber_perks_dialog_desc)
+        )
     }
 }
